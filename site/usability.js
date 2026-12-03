@@ -238,14 +238,14 @@ function scheduleEditDate(schedule,today){
  return today;
 }
 function programStaffQuickEditor(schedule){
- if(schedule.reportAssignmentMode==='participant')return `<div class="program-staff-quick"><strong>참여자별 담당 분배</strong><p class="formhint">각 담당 직원에게 맡은 이용인의 실적만 기록합니다.</p><button class="secondary" data-assign="${esc(schedule.id)}">참여자별 담당 설정</button></div>`;
+ if(schedule.reportAssignmentMode==='participant')return `<div class="program-staff-quick"><strong>참여자별 담당 분배</strong><p class="formhint">각 담당 직원에게 맡은 이용인의 실적만 기록합니다.</p><button class="secondary" data-assign="${esc(schedule.id)}">참여자별 담당 설정</button><details class="simple-advanced"><summary>기존 기록 변경</summary><button type="button" class="secondary" data-owner-history="${esc(schedule.id)}">기존 실적 담당자 변경</button></details></div>`;
  const draft=programStaffDrafts.get(schedule.id),program=management.find('programs',schedule.programId),ids=schedule.facilitatorIds||program?.facilitatorIds||[];
  const days=schedule.date?[new Date(schedule.date+'T12:00:00Z').getUTCDay()]:schedule.weekdays;
  return `<div class="program-staff-quick" data-quick-schedule="${esc(schedule.id)}">${days.map(day=>{
  const selected=draft?.assignments?.[day]??schedule.reportStaffByWeekday?.[day]??schedule.reportStaffId??(ids.length===1?ids[0]:'');
  const staff=management.data.staff.filter(staff=>staff.active!==false||staff.id===selected);
  return `<label>${schedule.date?'당일 담당': '일월화수목금토'[day]+'요일 담당'}<select data-quick-staff="${day}" aria-label="${esc(program?.name||'프로그램')} ${'일월화수목금토'[day]}요일 담당"><option value="">담당 직원 선택</option>${sortedOpts(staff,selected,staff=>staff.name+(staff.active===false?' (삭제)':''))}</select></label>`;
- }).join('')}<p class="quick-apply-summary">${esc(draft?.from||scheduleEditDate(schedule,date))}부터 적용</p><details class="simple-advanced" ${draft?.from&&draft.from!==scheduleEditDate(schedule,date)?'open':''}><summary>적용 날짜 변경</summary><label>언제부터 담당하나요?<input type="date" data-quick-from value="${esc(draft?.from||scheduleEditDate(schedule,date))}" ${schedule.date?'readonly':''} ${schedule.validFrom?'min="'+esc(schedule.validFrom)+'"':''} ${schedule.validTo?'max="'+esc(schedule.validTo)+'"':''}></label><p class="formhint">평소에는 그대로 저장하세요. 과거부터 담당했다면 날짜를 바꿔 주세요. 프로그램 운영 시작일은 바뀌지 않습니다.</p></details><button type="button" class="primary" data-quick-staff-save ${!draft||draft.saving?'disabled':''}>${draft?.saving?'저장 중…':'담당자 저장'}</button><small data-quick-staff-error role="status">${esc(draft?.error||'')}</small></div>`;
+ }).join('')}<p class="quick-apply-summary">${esc(draft?.from||scheduleEditDate(schedule,date))}부터 적용</p><details class="simple-advanced" ${draft?.from&&draft.from!==scheduleEditDate(schedule,date)?'open':''}><summary>적용 날짜 변경</summary><label>언제부터 담당하나요?<input type="date" data-quick-from value="${esc(draft?.from||scheduleEditDate(schedule,date))}" ${schedule.date?'readonly':''} ${schedule.validFrom?'min="'+esc(schedule.validFrom)+'"':''} ${schedule.validTo?'max="'+esc(schedule.validTo)+'"':''}></label><p class="formhint">평소에는 그대로 저장하세요. 과거부터 담당했다면 날짜를 바꿔 주세요. 프로그램 운영 시작일은 바뀌지 않으며 이전 실적은 유지합니다.</p><button type="button" class="secondary" data-owner-history="${esc(schedule.id)}">기존 실적 담당자 변경</button></details><button type="button" class="primary" data-quick-staff-save ${!draft||draft.saving?'disabled':''}>${draft?.saving?'저장 중…':'담당자 저장'}</button><small data-quick-staff-error role="status">${esc(draft?.error||'')}</small></div>`;
 }
 function updateScheduleStaff(store,scheduleId,assignments,from){
  const schedule=store.find('schedules',scheduleId);if(!schedule||schedule.active===false)throw Error('변경할 일정을 다시 확인해 주세요.');
@@ -258,6 +258,7 @@ function updateScheduleStaff(store,scheduleId,assignments,from){
  return schedule.date?store.save('schedules',scheduleId,fields,from):store.reviseSchedule(scheduleId,fields,from);
 }
 function bindProgramStaffQuickEditors(){
+ document.querySelectorAll('[data-owner-history]').forEach(button=>button.onclick=()=>openReportOwnerHistory(button.dataset.ownerHistory));
  document.querySelectorAll('[data-program-start-edit]').forEach(button=>button.onclick=()=>openScheduleStartEditor(button.dataset.programStartEdit));
  document.querySelectorAll('[data-program-add-schedule]').forEach(button=>button.onclick=()=>openProgramRegistration(button.dataset.programAddSchedule,'new'));
  document.querySelectorAll('[data-split-weekdays]').forEach(button=>button.onclick=()=>{
