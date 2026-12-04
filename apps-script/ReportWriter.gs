@@ -1,5 +1,5 @@
 /* Batch-local resources only: never reuse cached rows across requests or locks. */
-function performanceWriteContext_(book){return {book:book,ledger:null,rows:null,rowIndex:new Map(),lastRows:new Map(),properties:{}}}
+function performanceWriteContext_(book){return {book:book,ledger:null,rows:null,rowIndex:new Map(),lastRows:new Map(),properties:{},layouts:new Map()}}
 function performancePropertyJson_(context,props,key){
  if(!Object.prototype.hasOwnProperty.call(context.properties,key))context.properties[key]=JSON.parse(props.getProperty(key)||'{}');
  return context.properties[key];
@@ -14,6 +14,7 @@ function writeProjectedPerformance_(entry,props,context){
  var targets=entry.reportStaff.filter(function(staff,index,rows){return rows.findIndex(function(row){return row.id===staff.id})===index});
  if(!targets.length||entry.checked&&targets.filter(function(target){return target.checked!==false}).length>1)throw Error('프로그램의 실적 담당자 한 명을 지정해 주세요. 참여자별 배정 방식은 참여자 배정 화면에서 설정하세요.');
  context=context||performanceWriteContext_(SpreadsheetApp.openById(props.getProperty('SPREADSHEET_ID')));
+ if(entry.legacyCleanup){var legacy=Object.assign({},entry,{checked:false});delete legacy.reportStaff;delete legacy.legacyCleanup;writePerformanceToTab_(legacy,props,context)}
  // Each copy has its own retry journal, while N retains the common performance key.
  targets.forEach(function(staff){
   var copy=Object.assign({},entry,{id:'staff-'+sharedHash_(JSON.stringify([entry.id,staff.id])),destinationStaff:staff,staff:staff.name,checked:entry.checked&&staff.checked!==false});
@@ -54,6 +55,7 @@ function writePerformanceToTab_(entry,props,context) {
   if(sheet.getLastRow()===0)sheet.getRange(1,1,1,expected.length).setValues([expected]);
   var headers=sheet.getRange(1,1,1,14).getDisplayValues()[0],staffColumn=headers[11]==='담당자'?12:9,width=staffColumn===12?14:9;
   if(staffColumn===12&&headers[13]!=='출석고유키(자동)')throw Error('자동 고유키 N열을 확인하세요.');
+  if(entry.destinationStaff&&width===14)context.layouts.set(sheet.getSheetId(),sheet);
   if(headers[0]!=='이름'||headers[6]!=='사업날짜'||!['영역명','프로그램명','프로그램명 (기존 영역명 포함)'].includes(headers[7])||headers[staffColumn-1]!=='담당자')throw Error('대상 탭의 이름·날짜·실적·담당자 열을 확인해 주세요.');
   if(entry.reportMode==='program'&&headers[7]==='영역명')sheet.getRange(1,8).setValue(sheet.getLastRow()>1?'프로그램명 (기존 영역명 포함)':'프로그램명');
   var ledger=context.ledger||book.getSheetByName('__CH_PERFORMANCE_V1');
@@ -65,12 +67,27 @@ function writePerformanceToTab_(entry,props,context) {
   if(old&&Number(old[1])===entry.version&&old[6]==='confirmed')return {ok:true,id:entry.id,version:entry.version,unchanged:true};
   if(old&&aliases.indexOf(old[2])<0)throw Error('기록 당시 소속 탭이 변경되었습니다. 매핑을 복구해 주세요.');
   // Reserve the destination BEFORE projecting it. Retrying after a lost response uses this same row.
-  var destination=old?Number(old[3]):Math.max(sheet.getLastRow(),aliases.reduce(function(max,name){return Math.max(max,context.lastRows.get(name)||1)},1))+1;
+  if(!old&&!entry.checked)return {ok:true,id:entry.id,version:entry.version};
+  var destination=old?Number(old[3]):0;
+  // Sorting may have completed before the journal update was committed. Recover by the immutable N key.
+  if(old&&entry.destinationStaff&&width===14){
+    var previousKey=old[5]?JSON.parse(old[5])[13]:'',found=[];
+    if(previousKey&&(destination<2||sheet.getRange(destination,14).getDisplayValues()[0][0]!==previousKey)){
+      if(sheet.getLastRow()>1)sheet.getRange(2,14,sheet.getLastRow()-1,1).getDisplayValues().forEach(function(row,index){if(row[0]===previousKey)found.push(index+2)});
+      if(found.length!==1)throw Error('실적 고유키가 없거나 중복됩니다. 행을 덮어쓰지 않고 중단합니다.');
+      destination=found[0];
+    }
+  }
+  if(destination<2)destination=Math.max(sheet.getLastRow(),aliases.reduce(function(max,name){return Math.max(max,context.lastRows.get(name)||1)},1))+1;
   var ledgerRow=index>=0?index+2:rows.length+2;
   if(destination>sheet.getMaxRows())sheet.insertRowsAfter(sheet.getMaxRows(),destination-sheet.getMaxRows());
   var range=sheet.getRange(destination,1,1,width),current=range.getDisplayValues()[0];
   var prior=old&&old[5]?JSON.parse(old[5]):Array(width).fill('');
   var output=Array(width).fill('');if(entry.checked){output[0]=safeText_(entry.name);output[6]=entry.date;output[7]=safeText_(entry.reportMode==='program'?entry.program:entry.area);output[staffColumn-1]=safeText_(entry.staff);if(width===14)output[13]=entry.reportKey||''}
+  if(!entry.checked&&width===14){
+    var manualRange=sheet.getRange(destination,1,1,Math.max(width,sheet.getLastColumn())),manualValues=manualRange.getValues()[0],manualFormulas=manualRange.getFormulas()[0];
+    if(manualValues.some(function(value,index){return ![0,6,7,11,13].includes(index)&&(value!==''||manualFormulas[index])}))output[13]=prior[13]||'';
+  }
 
   // B~F are institution-managed manual columns, never part of projection conflict checks.
   var normalize=function(value){return String(value).replace(/^'/,'')};
@@ -81,11 +98,26 @@ function writePerformanceToTab_(entry,props,context) {
     sheet.getRange(destination,7,1,2).setNumberFormat('@').setValues([output.slice(6,8)]);sheet.getRange(destination,staffColumn).setNumberFormat('@').setValue(output[staffColumn-1]);if(width===14)sheet.getRange(destination,14).setNumberFormat('@').setValue(output[13]);
   }else{
     sheet.getRange(destination,1).clearContent();
-    sheet.getRange(destination,7,1,2).clearContent();sheet.getRange(destination,staffColumn).clearContent();if(width===14)sheet.getRange(destination,14).clearContent();
+    sheet.getRange(destination,7,1,2).clearContent();sheet.getRange(destination,staffColumn).clearContent();if(width===14)sheet.getRange(destination,14).setValue(output[13]);
   }
   SpreadsheetApp.flush();
   var confirmed=[entry.id,entry.version,tab,destination,entry.checked,JSON.stringify(output),'confirmed'];ledger.getRange(ledgerRow,1,1,7).setValues([confirmed]);performanceRememberRow_(context,index,confirmed);
   SpreadsheetApp.flush();
   return {ok:true,id:entry.id,version:entry.version};
+}
+/* Once per written staff tab and batch; full rows keep all institution-managed cells and formulas together. */
+function performanceSortTabs_(context){
+ if(!context.rows||!context.ledger||!context.layouts.size)return;
+ context.layouts.forEach(function(sheet){
+  var tab=sheet.getName(),rows=context.rows.filter(function(row){return row[2]===tab});
+  if(rows.some(function(row){return row[6]!=='confirmed'}))return;
+  var last=sheet.getLastRow();if(last<2)return;
+  var width=Math.max(14,sheet.getLastColumn());
+  sheet.getRange(2,1,last-1,width).sort([{column:1,ascending:true},{column:7,ascending:true},{column:8,ascending:true}]);
+  SpreadsheetApp.flush();
+  var positions=new Map();sheet.getRange(2,14,last-1,1).getDisplayValues().forEach(function(row,index){if(row[0]){if(positions.has(row[0]))throw Error('정렬 후 실적 고유키 중복을 확인해 주세요.');positions.set(row[0],index+2)}});
+  rows.forEach(function(row){var key=row[5]?JSON.parse(row[5])[13]:'';if(row[4]&&(!key||!positions.has(key)))throw Error('정렬 후 실적 위치를 확인해 주세요.');row[3]=key&&positions.has(key)?positions.get(key):0});
+ });
+ if(context.rows.length)context.ledger.getRange(2,1,context.rows.length,7).setValues(context.rows);
 }
 function safeText_(value){return /^[ \t\r\n]*[=+\-@']/.test(value)?"'"+value:value}

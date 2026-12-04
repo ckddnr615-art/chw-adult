@@ -1,5 +1,40 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto'),zlib=require('node:zlib');
 
+test('직원 출결은 저장 후 당일 이용인 자료만 응답하고 설치된 실적 처리 작업에 전송을 맡긴다',()=>{
+ const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});
+ e.context.sharedCanDeferReports_=()=>true;e.context.sharedFlushMonth_=()=>{throw Error('저장 응답 전에 시트 전송을 기다리면 안 됨')};
+ const input={memberId:'person-1',date:'2026-10-29',status:'출석',participation:'both',deferReports:true,refreshPrograms:true,requestId:crypto.randomUUID()};
+ const saved=e.call('/api/team/attendance',input);assert.equal(saved.status,200);assert.equal(saved.body.attendanceState.memberId,'person-1');assert.equal(saved.body.attendanceState.entries.length,1);assert.equal(saved.body.attendanceState.entries[0].checked,true);assert.equal(saved.body.reportReceipt.pending,1);assert.equal(e.sheets.has('검증 실적'),false);
+ const replay=e.call('/api/team/attendance',input);assert.equal(replay.body.replayed,true);assert.equal(replay.body.attendanceState.entries.length,1);
+ e.logout();const publicResponse=e.call('/api/team/checkin',{memberId:'person-1',requestId:crypto.randomUUID()});assert.equal(publicResponse.body.attendanceState,undefined);
+});
+
+test('시작일을 앞당긴 뒤 동일 출결을 다시 확인하면 새로 유효해진 프로그램 실적을 연결한다',()=>{
+ const e=environment();e.login();const model=e.model();model.data.schedules[0].validFrom='2026-11-01';e.call('/api/team/initialize',{management:model.data,records:{}});e.context.sharedCanDeferReports_=()=>true;
+ const input={memberId:'person-1',date:'2026-10-29',status:'출석',participation:'both',deferReports:true,refreshPrograms:true};
+ const first=e.call('/api/team/attendance',{...input,requestId:crypto.randomUUID()});assert.equal(first.body.reportReceipt.noSchedule,true);
+ const state=e.call('/api/team/state',{},'GET').body,before=state.config.schedules[0],after={...before,validFrom:'2026-10-01'};
+ assert.equal(e.call('/api/team/config',{changes:[{type:'schedules',id:before.id,before,after}]}).status,200);
+ const repaired=e.call('/api/team/attendance',{...input,expectedStatus:'출석',expectedParticipation:'both',requestId:crypto.randomUUID()});assert.equal(repaired.status,200);assert.equal(repaired.body.generated,1);assert.equal(repaired.body.attendanceState.entries.filter(e=>e.checked).length,1);
+ const again=e.call('/api/team/attendance',{...input,requestId:crypto.randomUUID()});assert.equal(again.body.generated,0);assert.equal(again.body.attendanceState.entries.length,1);
+ const saved=e.call('/api/team/state?month=2026-10',{},'GET').body,reportStore=new e.context.ManagementStore({...saved.config,days:saved.days,entries:saved.entries}),Reports=require('../site/program-report-model.js');
+ assert.equal(Reports.buildAll(reportStore,saved.records,{from:'2026-10-01',to:'2026-10-31',today:'2026-10-29',scope:'all'}).totals.present,1);
+ assert.equal(Reports.buildAll(reportStore,saved.records,{from:'2026-11-01',to:'2026-11-30',today:'2026-11-26',scope:'all'}).totals.present,0);
+});
+
+test('프로그램 목록 제외·복원은 공유되며 출결·실적·운영 일정과 시트 기록은 유지된다',()=>{
+ const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});
+ e.call('/api/team/checkin',{memberId:'person-1',requestId:crypto.randomUUID()});
+ const before=e.call('/api/team/state',{},'GET').body,program=before.config.programs[0],sheet=JSON.stringify(e.sheets.get('검증 실적').rows);
+ const hidden={...program,selectionHidden:true},saved=e.call('/api/team/config',{changes:[{type:'programs',id:program.id,before:program,after:hidden}]});
+ assert.equal(saved.status,200);assert.equal(saved.body.reconcile,false);
+ let after=e.call('/api/team/state',{},'GET').body;assert.equal(after.config.programs[0].selectionHidden,true);assert.deepEqual(after.records,before.records);assert.deepEqual(after.entries,before.entries);assert.deepEqual(after.config.schedules,before.config.schedules);assert.deepEqual(after.config.enrollments,before.config.enrollments);assert.equal(JSON.stringify(e.sheets.get('검증 실적').rows),sheet);
+ e.logout();const kiosk=e.call('/api/team/bootstrap',{},'GET').body;assert.equal(kiosk.config.programs.length,1);assert.equal(kiosk.records['2026-10-29:person-1'],'출석');
+ e.login();assert.equal(e.call('/api/team/state',{},'GET').body.config.programs[0].selectionHidden,true);
+ assert.equal(e.call('/api/team/config',{changes:[{type:'programs',id:program.id,before:hidden,after:{...hidden,selectionHidden:false}}]}).status,200);
+ after=e.call('/api/team/state',{},'GET').body;assert.equal(after.config.programs[0].selectionHidden,false);assert.deepEqual(after.entries,before.entries);assert.equal(JSON.stringify(e.sheets.get('검증 실적').rows),sheet);
+});
+
 test('버전별 압축 읽기 캐시는 시트 재조회를 줄이고 읽은 객체의 변경을 격리한다',()=>{
  const e=environment(),book=e.context.SpreadsheetApp.openById('test-book');
  const first=e.context.sharedWrite_(book,'CACHE',null,{name:'이전'});
@@ -38,8 +73,8 @@ function environment(){
  class Sheet{
   constructor(name){this.name=name;this.rows=[];this.id=sheets.size+1}
   getSheetId(){return this.id}setName(name){if(sheets.has(name)&&sheets.get(name)!==this)throw Error('Duplicate sheet');sheets.delete(this.name);this.name=name;sheets.set(name,this);return this}
-  getName(){return this.name}getLastRow(){return this.rows.length}getMaxRows(){return 10000}hideSheet(){}appendRow(row){this.rows.push(row)}insertRowsAfter(){}
-  getRange(row,col,height=1,width=1){const sheet=this;return {getValue(){return sheet.rows[row-1]?.[col-1]||''},getValues(){return Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>sheet.rows[row+i-1]?.[col+j-1]??''))},getDisplayValues(){return this.getValues().map(r=>r.map(String))},setNumberFormat(){return this},setValue(v){return this.setValues([[v]])},setValues(values){if(failNext&&sheet.name.includes('_M_')){failNext=false;throw Error('모의 저장 실패')}values.forEach((r,i)=>r.forEach((v,j)=>{sheet.rows[row+i-1]??=[];sheet.rows[row+i-1][col+j-1]=v}));return this},clearContent(){return this.setValues(Array.from({length:height},()=>Array(width).fill('')))}}}
+  getName(){return this.name}getLastColumn(){return Math.max(0,...this.rows.map(row=>row.length))}getLastRow(){return this.rows.length}getMaxRows(){return 10000}hideSheet(){}appendRow(row){this.rows.push(row)}insertRowsAfter(){}
+  getRange(row,col,height=1,width=1){const sheet=this;return {sort(specs){const range=sheet.rows.slice(row-1,row-1+height);range.sort((a,b)=>{for(const spec of specs){const x=String(a[spec.column-1]??''),y=String(b[spec.column-1]??'');const cmp=!x&&y?1:x&&!y?-1:x.localeCompare(y,'ko');if(cmp)return spec.ascending?cmp:-cmp}return 0});sheet.rows.splice(row-1,height,...range);return this},getValue(){return sheet.rows[row-1]?.[col-1]||''},getValues(){return Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>sheet.rows[row+i-1]?.[col+j-1]??''))},getDisplayValues(){return this.getValues().map(r=>r.map(String))},getFormulas(){return this.getValues().map(r=>r.map(v=>typeof v==='string'&&v.startsWith('=')?v:''))},setNumberFormat(){return this},setValue(v){return this.setValues([[v]])},setValues(values){if(failNext&&sheet.name.includes('_M_')){failNext=false;throw Error('모의 저장 실패')}values.forEach((r,i)=>r.forEach((v,j)=>{sheet.rows[row+i-1]??=[];sheet.rows[row+i-1][col+j-1]=v}));return this},clearContent(){return this.setValues(Array.from({length:height},()=>Array(width).fill('')))}}}
  }
  const book={getSheetByName:n=>sheets.get(n),getSheets:()=>[...sheets.values()],insertSheet:n=>{const sheet=new Sheet(n);sheets.set(n,sheet);return sheet}};
  function blob(data,type){const buffer=typeof data==='string'?Buffer.from(data):Buffer.from(data);return {getBytes:()=>[...buffer],getDataAsString:()=>buffer.toString('utf8'),getContentType:()=>type}}
@@ -776,4 +811,33 @@ test('과거 운영 자료가 많아도 공개 첫 화면에는 오늘 프로그
 test('초기 캐시에 잘못된 내용이 있으면 원본을 다시 읽어 화면을 준비한다',()=>{
  const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});e.logout();e.call('/api/team/bootstrap',{},'GET');const original=e.context.CacheService.getScriptCache;e.context.CacheService.getScriptCache=()=>{const cache=original();return {...cache,get:key=>key.startsWith('kiosk:v1:')?'{}':cache.get(key)}};
  const data=e.call('/api/team/bootstrap',{},'GET').body;assert.equal(data.initialized,true);assert.equal(data.config.members.length,1);assert.notEqual(data.timing.cacheHit,true);
+});
+
+test('기존 실적 담당자 변경은 확인한 기간·요일의 실적만 옮기고 출석과 참여 상태를 보존한다',()=>{
+ const e=environment();e.login();const model=e.model(),first=model.list('staff')[0],second=model.save('staff','',{name:'새 담당'},'2026-10-01'),s=model.data.schedules[0];
+ s.facilitatorIds=[first.id];s.reportStaffByWeekday={4:first.id};s.weekdays=[4];s.validFrom='2026-10-01';s.validTo='2026-12-31';model.data.programs[0].facilitatorIds=[first.id];
+ e.call('/api/team/initialize',{management:model.data,records:{}});e.call('/api/team/checkin',{memberId:'person-1',participation:'both',requestId:crypto.randomUUID()});
+ const before=e.call('/api/team/state',{month:'2026-10'},'GET').body;
+ const command={scheduleId:s.id,previousStaffId:first.id,staffId:second.id,from:'2026-10-01',to:'2026-10-29',month:'2026-10'};
+ const preview=e.call('/api/team/report-owner-history',{...command,preview:true});assert.equal(preview.status,200);assert.equal(preview.body.count,1);
+ assert.equal(e.call('/api/team/report-owner-history',{...command,token:'stale'}).status,409);
+ assert.equal(e.call('/api/team/report-owner-history',{...command,token:preview.body.token}).body.changed,1);
+ const after=e.call('/api/team/state',{month:'2026-10'},'GET').body;assert.deepEqual(after.records,before.records);assert.deepEqual(after.days,before.days);assert.equal(after.entries[0].checked,true);assert.equal(after.entries[0].reportStaff[0].id,second.id);assert.deepEqual(after.config.schedules,before.config.schedules);
+ e.call('/api/team/maintenance');assert.equal(e.sheets.get(first.name+' 실적').rows[1][0],'');assert.equal(e.sheets.get(second.name+' 실적').rows[1][0],'검증 이용인');
+ const retry=e.call('/api/team/report-owner-history',{...command,preview:true});assert.equal(retry.body.count,0);
+ e.logout();assert.equal(e.call('/api/team/report-owner-history',{...command,preview:true}).status,401);
+});
+
+test('실적 이름 정렬·빈 행 정리 후에도 수기 열과 재시도·취소·재출석의 행 연결이 유지된다',()=>{
+ const e=environment(),props=e.context.PropertiesService.getScriptProperties(),book=e.context.SpreadsheetApp.openById('test-book');
+ const staff={id:'sort-staff',name:'정렬 직원'},entry=(id,name,checked=true,version=1)=>({id,memberId:id,name,date:'2026-10-29',area:'영역',program:'프로그램',reportMode:'program',reportKey:'key-'+id,destinationStaff:staff,staff:staff.name,checked,version});
+ let ctx=e.context.performanceWriteContext_(book);e.context.writePerformanceToTab_(entry('z','최이용'),props,ctx);e.context.writePerformanceToTab_(entry('a','강이용'),props,ctx);
+ const sheet=e.sheets.get('정렬 직원 실적');sheet.rows[1][1]='최 수기';sheet.rows[1][9]='=1+2';sheet.rows[2][1]='강 수기';e.context.performanceSortTabs_(ctx);
+ assert.equal(sheet.rows[1][0],'강이용');assert.equal(sheet.rows[1][1],'강 수기');assert.equal(sheet.rows[2][1],'최 수기');assert.equal(sheet.rows[2][9],'=1+2');
+ // Simulate a lost journal update after sorting: the old row index points at another person.
+ const ledger=e.sheets.get('__CH_PERFORMANCE_V1');ledger.rows[1][3]=2;
+ ctx=e.context.performanceWriteContext_(book);e.context.writePerformanceToTab_(entry('z','최이용',false,2),props,ctx);e.context.performanceSortTabs_(ctx);
+ assert.equal(sheet.rows[1][0],'강이용');assert.equal(sheet.rows[2][0],'');assert.equal(sheet.rows[2][1],'최 수기');assert.equal(sheet.rows[2][9],'=1+2');
+ ctx=e.context.performanceWriteContext_(book);e.context.writePerformanceToTab_(entry('z','최이용',true,3),props,ctx);e.context.performanceSortTabs_(ctx);assert.equal(sheet.rows.filter(r=>r[13]==='key-z').length,1);assert.equal(sheet.rows[2][0],'최이용');
+ ctx=e.context.performanceWriteContext_(book);e.context.writePerformanceToTab_(entry('a','강이용',false,2),props,ctx);sheet.rows[1][1]='';e.context.performanceSortTabs_(ctx);assert.equal(sheet.rows[1][0],'최이용');
 });

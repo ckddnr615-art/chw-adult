@@ -101,6 +101,8 @@ function sharedQueueReports_(month,memberId,date){
  PerformanceProjection.aggregate(sources).forEach(function(report){
   var id=(report.reportMode==='program'?'program-':'area-')+sharedHash_(report.reportKey),old=month.reports[id],signature=JSON.stringify([report.name,report.date,PerformanceProjection.label(report),report.staff,report.communityId,report.community,report.checked,report.reportStaff||null]);
   if(!report.checked&&!old)return;if(old&&old.signature===signature)return;
+  if(Array.isArray(report.reportStaff)&&old&&!Array.isArray(old.entry.reportStaff))report.legacyCleanup=true;
+  if(Array.isArray(report.reportStaff)&&old&&Array.isArray(old.entry.reportStaff))old.entry.reportStaff.forEach(function(previous){if(!report.reportStaff.some(function(current){return current.id===previous.id}))report.reportStaff.push({id:previous.id,name:previous.name,checked:false})});
   month.reports[id]={signature,sync:'pending',error:'',entry:Object.assign({},report,{id,version:old?old.entry.version+1:1})};
  });
 }
@@ -128,7 +130,7 @@ function sharedFlushMonth_(month,limit,deadline,book){
   count++;
   try{writeProjectedPerformance_(report.entry,props,context);report.sync='synced';report.error=''}catch(error){report.sync='error';report.error=error.message}
  }
- sharedApplyReportSync_(month,reports);return count;
+ performanceSortTabs_(context);sharedApplyReportSync_(month,reports);return count;
 }
 function sharedCanDeferReports_(){
  var cache=CacheService.getScriptCache(),key='report-maintenance-installed',cached=cache.get(key);
@@ -152,6 +154,11 @@ function sharedReportReceipt_(month,memberId,date){
  var reports=Object.keys(month.reports).map(function(id){return month.reports[id]}).filter(function(r){return r.entry.memberId===memberId&&r.entry.date===date});
  var active=reports.filter(function(r){return r.entry.checked}),map={};try{map=JSON.parse(sharedProps_().getProperty('SHEET_TAB_MAP')||'{}')}catch(error){}
  return {areaCount:active.length,synced:active.filter(function(r){return r.sync==='synced'}).length,pending:reports.filter(function(r){return r.sync==='pending'}).length,failed:reports.filter(function(r){return r.sync==='error'}).length,mappingMissing:reports.some(function(r){return Array.isArray(r.entry.reportStaff)?!r.entry.reportStaff.length:!map[r.entry.communityId]}),noSchedule:month.records[date+':'+memberId]==='출석'&&!month.entries.some(function(e){return e.memberId===memberId&&e.date===date})};
+}
+function sharedAttendanceReply_(result,month,memberId,date,revision,staff){
+ var body=Object.assign({},result,{revision:revision,reportReceipt:sharedReportReceipt_(month,memberId,date)});
+ if(staff)body.attendanceState={memberId:memberId,date:date,day:month.days[date+':'+memberId]||null,entries:month.entries.filter(function(entry){return entry.memberId===memberId&&entry.date===date})};
+ return sharedReply_(body);
 }
 function sharedApply_(config,month,memberId,date,status,recalculate,actor,preparedModel,participation,locked){
  var model=preparedModel||sharedModel_(config,month);
@@ -288,7 +295,7 @@ function sharedAdvanceProgramPurge_(book,manifest,config,job){
    if(!report.entry.checked&&!projectionIds.some(function(id){return journal.includes(id)})){report.sync='synced';report.error='';continue}
    try{writeProjectedPerformance_(report.entry,sharedProps_(),context);report.sync='synced';report.error=''}catch(error){report.sync='error';report.error=error.message;job.error='시트 정리 확인 필요 · '+error.message}
   }
-  sharedApplyReportSync_(month,job.reportIds.map(function(id){return month.reports[id]}).filter(Boolean));
+  performanceSortTabs_(context);sharedApplyReportSync_(month,job.reportIds.map(function(id){return month.reports[id]}).filter(Boolean));
   if(job.reportIds.some(function(id){return month.reports[id]&&month.reports[id].sync!=='synced'})){sharedSaveMonth_(book,manifest,key,month);sharedSavePurgeConfig_(book,manifest,config);return Object.assign({ok:true},sharedPurgeReply_(job))}
   var removedIds=sources.map(function(e){return e.id});month.entries=month.entries.filter(function(e){return e.programId!==job.programId});
   Object.keys(month.requests||{}).forEach(function(id){var signature;try{signature=JSON.parse(month.requests[id].signature)}catch(error){return}if(signature.slice(3).some(function(value){return value===job.programId||job.scheduleIds.includes(value)}))delete month.requests[id]});
@@ -326,7 +333,7 @@ function sharedAdminSnapshot_(config,month,today,revision){
 function sharedTodayCacheKey_(today,revision,holidays){return 'kiosk:v1:'+sharedHash_(sharedProps_().getProperty('SPREADSHEET_ID'))+':'+today+':'+revision+':'+holidays.fetchedAt}
 function sharedCacheToday_(key,data){try{var text=JSON.stringify(data);if(Utilities.newBlob(text,'application/json').getBytes().length<80000)CacheService.getScriptCache().put(key,text,300)}catch(error){/* A cache miss or capacity limit never prevents a verified response. */}}
 
-function sharedTeamStatus_(manifest,admin,staffId){return sharedReply_({service:'ch-team-api',configured:true,initialized:manifest.initialized,authenticated:admin,staffId:staffId,googleConfigured:!!sharedProps_().getProperty('SPREADSHEET_ID'),staffReportTabs:true,weekdayReportTabs:true,participantReportOwners:true,memberPatch:true,caseManagerBatch:true,participationPeriods:true,programCheckin:true,programPurge:true,calendarNotes:true,calendarEntries:true,local:false,backend:'google'})}
+function sharedTeamStatus_(manifest,admin,staffId){return sharedReply_({service:'ch-team-api',configured:true,initialized:manifest.initialized,authenticated:admin,staffId:staffId,googleConfigured:!!sharedProps_().getProperty('SPREADSHEET_ID'),staffReportTabs:true,weekdayReportTabs:true,participantReportOwners:true,attendanceReceipt:true,reportOwnerHistory:true,memberPatch:true,caseManagerBatch:true,participationPeriods:true,programCheckin:true,programPurge:true,calendarNotes:true,calendarEntries:true,local:false,backend:'google'})}
 function sharedRpc(request,origin,channel){
  if(!sharedOriginAllowed_(origin)||!/^[-a-zA-Z0-9]{20,100}$/.test(channel||''))return sharedReply_({error:'허용되지 않은 연결입니다.'},403);
  if(!request||typeof request.path!=='string'||!['GET','POST'].includes(request.method)||JSON.stringify(request).length>1500000)return sharedReply_({error:'요청 형식 또는 크기 오류'},400);
@@ -339,7 +346,7 @@ function sharedRpc(request,origin,channel){
  if(request.method==='GET'&&path.startsWith('/api/team/photos/')){
   try{return sharedPhoto_(sharedBook_(),request,false)}catch(error){return sharedReply_({error:error.message||'사진을 불러오지 못했습니다.'},500)}
  }
- var checkin=path==='/api/team/checkin',bootstrap=path==='/api/team/bootstrap',measured=checkin||bootstrap,started=Date.now(),phase=started,timing={},startupHolidays=null;
+ var checkin=path==='/api/team/checkin',attendance=path==='/api/team/attendance',bootstrap=path==='/api/team/bootstrap',measured=checkin||attendance||bootstrap,started=Date.now(),phase=started,timing={},startupHolidays=null;
  if(bootstrap||path==='/api/team/state'&&!admin){try{startupHolidays=sharedHolidays_(sharedToday_().slice(0,4))}catch(error){return sharedReply_({ok:false,error:error.message},503)}}
  function mark(name){if(measured){var now=Date.now();timing[name]=now-phase;phase=now}}
  if(bootstrap)mark('holidayMs');
@@ -416,11 +423,11 @@ function sharedRpc(request,origin,channel){
    var signature=JSON.stringify(exact?[member.id,date,status,input.scheduleId,input.programId]:requestedPeriod?[member.id,date,status,requestedPeriod]:[member.id,date,status]),prior=month.requests[input.requestId];if(prior&&prior.signature!==signature)return sharedReply_({error:'요청 ID 충돌'},409);
    if(prior&&!exact){
     if(currentStatus!==status)return sharedReply_({error:'저장 후 최신 출결이 변경되었습니다. 현재 출결을 확인해 주세요.',currentStatus:currentStatus,participation:currentPeriod,date:date,revision:manifest.revision},409);
-    return sharedReply_(Object.assign({},prior.result,{participation:currentPeriod,replayed:true,revision:manifest.revision,reportReceipt:sharedReportReceipt_(month,member.id,date)}));
+    return sharedAttendanceReply_(Object.assign({},prior.result,{participation:currentPeriod,replayed:true}),month,member.id,date,manifest.revision,!publicCheckin);
    }
    if(!publicCheckin&&input.expectedStatus!==undefined&&input.expectedStatus!==currentStatus&&status!==currentStatus)return sharedReply_({error:'다른 직원이 출결을 먼저 바꿨습니다. 현재 출결을 확인한 뒤 다시 선택해 주세요.',currentStatus:currentStatus,participation:currentPeriod,date:date,revision:manifest.revision},409);
    if(!publicCheckin&&input.expectedParticipation!==undefined&&input.expectedParticipation!==currentPeriod&&period!==currentPeriod)return sharedReply_({error:'다른 직원이 참여 시간을 먼저 바꿨습니다. 현재 기록을 확인해 주세요.',currentStatus:currentStatus,participation:currentPeriod,date:date,revision:manifest.revision},409);
-   if(!exact&&currentStatus===status&&(!period||period===currentPeriod&&(publicCheckin||day?.participationLocked)))return sharedReply_({ok:true,date:date,status:status,participation:currentPeriod,replayed:true,revision:manifest.revision,reportReceipt:sharedReportReceipt_(month,member.id,date)});
+   if(!exact&&currentStatus===status&&(!period||period===currentPeriod&&(publicCheckin||day?.participationLocked))&&!(admin&&!publicCheckin&&status==='출석'&&input.refreshPrograms===true))return sharedAttendanceReply_({ok:true,date:date,status:status,participation:currentPeriod,replayed:true},month,member.id,date,manifest.revision,!publicCheckin);
    var holidays=sharedHolidays_(date.slice(0,4)),model=sharedModel_(config,month);model.holidays=holidays.dates;if(publicCheckin&&model.holidayName(date))return sharedReply_({error:model.holidayName(date)+' · 오늘은 쉬는 날입니다.'},422);
    if(publicCheckin&&['am','pm'].includes(requestedPeriod)&&!model.personalSchedules(member.id,date).some(function(schedule){return ManagementStore.inParticipationPeriod(schedule,requestedPeriod)}))return sharedReply_({error:'선택한 시간의 프로그램이 변경되었습니다. 일정을 다시 확인해 주세요.'},422);
    var result;
@@ -436,20 +443,22 @@ function sharedRpc(request,origin,channel){
     sharedSaveAttendanceModel_(month,model,actor);
     sharedQueueReports_(month,member.id,date);
    }else{
-    result=Object.assign({ok:true,participation:status==='출석'?period||currentPeriod||'both':''},sharedApply_(config,month,member.id,date,status,!!period,publicCheckin?'참여자 출석':actor,model,period,!publicCheckin));
+    if(!publicCheckin&&input.refreshPrograms===true&&status==='출석'&&model.data.days[date+':'+member.id])delete model.data.days[date+':'+member.id].programScheduleKeys;
+    result=Object.assign({ok:true,participation:status==='출석'?period||currentPeriod||'both':''},sharedApply_(config,month,member.id,date,status,!!period||!publicCheckin&&input.refreshPrograms===true,publicCheckin?'참여자 출석':actor,model,period,!publicCheckin));
    }
    month.requests[input.requestId]={signature,result};var requestKeys=Object.keys(month.requests);while(requestKeys.length>2000)delete month.requests[requestKeys.shift()];
    mark('prepareMs');
    sharedSaveMonth_(book,manifest,key,month);sharedCommit_(book,manifest); // Commit attendance before attempting report projection.
    mark('attendanceWriteMs');
    // The committed month already contains the report queue. The installed maintenance trigger drains it.
-   if(!(publicCheckin&&input.deferReports===true&&sharedCanDeferReports_())&&sharedFlushMonth_(month,4,undefined,book)){
+   if(!(input.deferReports===true&&sharedCanDeferReports_())&&sharedFlushMonth_(month,4,undefined,book)){
     sharedSaveMonth_(book,manifest,key,month);sharedCommit_(book,manifest);
    }
    mark('reportStepMs');
-   return sharedReply_(Object.assign({},result,{revision:manifest.revision,reportReceipt:sharedReportReceipt_(month,member.id,date)}));
+   return sharedAttendanceReply_(result,month,member.id,date,manifest.revision,!publicCheckin);
   }
   if(!admin)return sharedReply_({error:'관리자 인증이 필요합니다.'},401);
+  if(path==='/api/team/report-owner-history'&&request.method==='POST')return sharedChangeReportOwner_(book,manifest,config,input,today,actor);
   if(path==='/api/team/program-purge'&&request.method==='POST')return sharedPurgeProgram_(book,manifest,config,input,request.token,today,actor);
   if(path==='/api/team/case-managers'&&request.method==='POST'){
    if(!manifest.initialized||!config)return sharedReply_({error:'공동 저장소를 먼저 준비해 주세요.'},409);
@@ -565,7 +574,7 @@ function sharedRpc(request,origin,channel){
   lock.releaseLock();
   if(measured){
    timing.totalMs=Date.now()-started;
-   console.log((bootstrap?'bootstrap_timing ':'checkin_timing ')+JSON.stringify(timing));
+   console.log((bootstrap?'bootstrap_timing ':attendance?'attendance_timing ':'checkin_timing ')+JSON.stringify(timing));
   }
  }
 }
@@ -600,3 +609,19 @@ function setupSharedStorage_(){
  console.log('공동 저장 준비 완료. 웹앱 배포 후 사이트에서 기초 자료를 초기화하세요.');
 }
 function flushSharedReportQueue_(){var origin=sharedOrigins_()[0];if(!origin)return;var token=Utilities.getUuid()+Utilities.getUuid();CacheService.getScriptCache().put('admin:'+sharedHash_(token),'1',60);try{sharedRpc({path:'/api/team/maintenance',method:'POST',input:{},token},origin,Utilities.getUuid())}finally{CacheService.getScriptCache().remove('admin:'+sharedHash_(token))}}
+/* Explicit historical corrections change ownership only, never participation or daily attendance. */
+function sharedChangeReportOwner_(book,manifest,config,input,today,actor){
+ var valid=function(day){return /^20\d{2}-\d{2}-\d{2}$/.test(day||'')&&Number.isFinite(Date.parse(day+'T12:00:00Z'))&&new Date(day+'T12:00:00Z').toISOString().slice(0,10)===day};
+ if(!config||!valid(input.from)||!valid(input.to)||input.from>input.to||input.to>today||(Date.parse(input.to)-Date.parse(input.from))/86400000>365||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(input.month||'')||input.month<input.from.slice(0,7)||input.month>input.to.slice(0,7))return sharedReply_({error:'오늘까지 최대 366일의 변경 기간을 선택해 주세요.'},400);
+ var schedule=config.schedules.find(function(row){return row.id===input.scheduleId}),staff=config.staff.find(function(row){return row.id===input.staffId&&row.active!==false});
+ if(!schedule||!staff||input.previousStaffId!=='*'&&!config.staff.some(function(row){return row.id===input.previousStaffId}))return sharedReply_({error:'일정과 기존·새 담당 직원을 확인해 주세요.'},400);
+ var series=schedule.seriesId||schedule.id,ids=config.schedules.filter(function(row){return row.programId===schedule.programId&&(row.seriesId||row.id)===series}).map(function(row){return row.id});
+ var month=sharedMonth_(book,manifest,input.month),entries=month.entries.filter(function(row){var weekday=new Date(row.date+'T12:00:00Z').getUTCDay();return row.checked&&(input.previousStaffId==='*'||(row.reportStaff||[]).some(function(owner){return owner.id===input.previousStaffId&&owner.checked!==false}))&&row.date>=input.from&&row.date<=input.to&&ids.includes(row.scheduleId)&&(schedule.date?row.date===schedule.date:(schedule.weekdays||[]).includes(weekday))});
+ var token=sharedHash_(JSON.stringify(entries.map(function(row){return [row.id,row.version,row.staff,row.facilitatorIds,row.reportStaff]}))),change=entries.filter(function(row){return !Array.isArray(row.reportStaff)||row.reportStaff.length!==1||row.reportStaff[0].id!==staff.id||row.reportStaff[0].name!==staff.name});
+ if(input.preview===true)return sharedReply_({ok:true,count:change.length,token:token,month:input.month});
+ if(typeof input.token!=='string'||input.token!==token)return sharedReply_({error:'확인 후 기록이 변경됐습니다. 대상 건수를 다시 확인해 주세요.',conflict:true},409);
+ var pairs={};change.forEach(function(row){row.reportStaff=[{id:staff.id,name:staff.name}];row.staff=staff.name;row.facilitatorIds=[staff.id];row.version=(row.version||0)+1;row.sync='pending';row.error='';pairs[row.date+':'+row.memberId]={date:row.date,memberId:row.memberId}});
+ Object.keys(pairs).forEach(function(key){sharedQueueReports_(month,pairs[key].memberId,pairs[key].date)});
+ if(change.length){month.audit=(month.audit||[]).concat([{id:Utilities.getUuid(),time:new Date().toISOString(),actor:actor,action:'기존 실적 담당자 변경',type:'entries',entityId:schedule.id,before:{from:input.from,to:input.to},after:{staffId:staff.id,name:staff.name,count:change.length}}]).slice(-1000);sharedSaveMonth_(book,manifest,input.month,month);sharedCommit_(book,manifest)}
+ return sharedReply_({ok:true,changed:change.length,remainingReports:Object.keys(month.reports).filter(function(id){return month.reports[id].sync!=='synced'}).length});
+}

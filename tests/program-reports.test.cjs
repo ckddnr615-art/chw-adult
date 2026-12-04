@@ -1,4 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),Store=require('../site/domain.js'),Reports=require('../site/program-report-model.js'),fs=require('node:fs'),vm=require('node:vm');
+const adminSourceForSelection=fs.readFileSync(require.resolve('../site/admin.js'),'utf8');
+const programSelectionItems=vm.runInNewContext(adminSourceForSelection.slice(adminSourceForSelection.indexOf('function programSelectionItems('),adminSourceForSelection.indexOf('let showExcludedPrograms='))+';programSelectionItems');
 function fixture(count=2){
  const people=Array.from({length:count},(_,i)=>({id:'m'+i,name:i===0?'가 참여자':'나 참여자 '+i,group:'대기실'}));
  const store=new Store(Store.seed(['대기실'],people,[['10:00','11:30','건강 활동','대기실','체육실','오전 직원']],{}));
@@ -42,7 +44,7 @@ test('조회 로더는 월별 GET 자료만 순차 확인하고 쓰기나 실적
 });
 
 test('월간 출석부는 35명씩 표시하며 기간 조회는 주차 칸으로 축약한다',()=>{
- const source=fs.readFileSync(require.resolve('../site/program-reports.js'),'utf8'),{store}=fixture(70),ctx=vm.createContext({date:'2026-11-26',management:store,heading:t=>'<h1>'+t+'</h1>',esc:v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))});
+ const source=fs.readFileSync(require.resolve('../site/program-reports.js'),'utf8'),{store}=fixture(70),ctx=vm.createContext({programSelectionItems,date:'2026-11-26',management:store,heading:t=>'<h1>'+t+'</h1>',esc:v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))});
  vm.runInContext(source.slice(0,source.indexOf('async function queryProgramReports(')),ctx);
  const r=Reports.build(store,{}, {programId:'program-1',from:'2026-11-01',to:'2026-11-30',today:'2026-11-26'});ctx.report=r;vm.runInContext('programReportState.result=report',ctx);
  let html=ctx.programReportsPage();assert.match(html,/월별 조회/);assert.match(html,/기간별 조회/);assert.match(html,/주차별 요약/);assert.match(html,/전체 70명/);assert.match(html,/가 참여자/);assert.doesNotMatch(html,/나 참여자 69<\/th>/);
@@ -79,7 +81,7 @@ test('전체 프로그램은 날짜별 일정을 공유하고 원본 실적은 �
 });
 test('통합표의 주차·월별 전환과 CSV는 전체 프로그램 합계를 포함한다',()=>{
  const source=fs.readFileSync(require.resolve('../site/program-reports.js'),'utf8'),{store,entry}=fixture();store.data.entries=[entry()];const report=Reports.buildAll(store,{}, {from:'2026-11-01',to:'2026-11-30',today:'2026-11-26'});
- const ctx=vm.createContext({date:'2026-11-26',management:store,heading:t=>'<h1>'+t+'</h1>',esc:String,report});vm.runInContext(source.slice(0,source.indexOf('async function queryProgramReports(')),ctx);vm.runInContext("programReportState.result=report;programReportState.overview='weeks'",ctx);
+ const ctx=vm.createContext({programSelectionItems,date:'2026-11-26',management:store,heading:t=>'<h1>'+t+'</h1>',esc:String,report});vm.runInContext(source.slice(0,source.indexOf('async function queryProgramReports(')),ctx);vm.runInContext("programReportState.result=report;programReportState.overview='weeks'",ctx);
  let html=ctx.programReportsPage();assert.match(html,/전체 프로그램 통합표/);assert.match(html,/data-program-report-detail="program-1"/);assert.match(html,/주차별 통합/);assert.match(html,/월별 통합/);assert.match(html,/전체 합계/);assert.match(html,/전체 프로그램 \(통합\)/);
  const csv=ctx.programOverviewCsv(report);assert.match(csv.at(-1)[0],/전체 합계/);assert.equal(csv.at(-1).at(-3),1);
  vm.runInContext("programReportState.overview='months'",ctx);assert.equal(ctx.programOverviewColumns(report).length,1);assert.equal(ctx.programOverviewColumns(report)[0].label,'11월');
@@ -100,7 +102,7 @@ test('종료 프로그램 조회와 통합 합계는 선택한 구분을 따르�
 
 test('연간 월별 표는 프로그램명과 1~12월 및 총합만 표시하고 CSV 합계를 맞춘다',()=>{
  const source=fs.readFileSync(require.resolve('../site/program-reports.js'),'utf8'),{store,entry}=fixture();store.data.entries=[entry({date:'2026-01-05'}),entry({id:'november',date:'2026-11-23'})];const report=Reports.buildAll(store,{}, {from:'2026-01-01',to:'2026-12-31',today:'2026-11-26'});
- const ctx=vm.createContext({date:'2026-11-26',management:store,heading:t=>'<h1>'+t+'</h1>',esc:String,report});vm.runInContext(source.slice(0,source.indexOf('async function queryProgramReports(')),ctx);vm.runInContext("programReportState.result=report;programReportState.overview='months'",ctx);
+ const ctx=vm.createContext({programSelectionItems,date:'2026-11-26',management:store,heading:t=>'<h1>'+t+'</h1>',esc:String,report});vm.runInContext(source.slice(0,source.indexOf('async function queryProgramReports(')),ctx);vm.runInContext("programReportState.result=report;programReportState.overview='months'",ctx);
  const html=ctx.programReportsPage(),table=html.slice(html.indexOf('<table class="program-report-grid">'),html.indexOf('</table>',html.indexOf('<table class="program-report-grid">')));
  assert.match(table,/프로그램명/);assert.match(table,/>1월</);assert.match(table,/>12월</);assert.match(table,/>총합</);assert.doesNotMatch(table,/실인원|확인 대기|기록 당시/);
  const csv=ctx.programOverviewCsv(report);assert.equal(csv[0].length,14);assert.equal(csv[1][1],1);assert.equal(csv[1][11],1);assert.equal(csv[1].at(-1),2);assert.equal(csv.at(-1).at(-1),2);
