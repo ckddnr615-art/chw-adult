@@ -841,3 +841,29 @@ test('실적 이름 정렬·빈 행 정리 후에도 수기 열과 재시도·�
  ctx=e.context.performanceWriteContext_(book);e.context.writePerformanceToTab_(entry('z','최이용',true,3),props,ctx);e.context.performanceSortTabs_(ctx);assert.equal(sheet.rows.filter(r=>r[13]==='key-z').length,1);assert.equal(sheet.rows[2][0],'최이용');
  ctx=e.context.performanceWriteContext_(book);e.context.writePerformanceToTab_(entry('a','강이용',false,2),props,ctx);sheet.rows[1][1]='';e.context.performanceSortTabs_(ctx);assert.equal(sheet.rows[1][0],'최이용');
 });
+
+test('연간 집계는 월별 중복과 미래 참여를 제외하고 과거 정정 후 해당 월만 다시 읽는다',()=>{
+ const e=environment(),report=()=>e.call('/api/team/annual-counts',{year:'2026',scope:'all'});
+ assert.equal(report().status,401);e.login();const model=e.model();
+ e.call('/api/team/initialize',{management:model.data,records:{}});
+ const c=e.context,book=c.sharedBook_(),manifest=c.sharedManifest_(book);
+ function put(key,entries){const month=c.sharedMonth_(book,manifest,key);month.entries=entries;c.sharedSaveMonth_(book,manifest,key,month);c.sharedCommit_(book,manifest)}
+ const entry={programId:'program-1',memberId:'m',date:'2026-09-01',checked:true};
+ put('2026-09',[entry,{...entry,scheduleId:'another'}]);
+ put('2026-10',[{...entry,date:'2026-10-01'},{...entry,date:'2026-10-30'}]);
+ const reads=[],read=c.sharedMonth_;c.sharedMonth_=(book,m,k)=>{reads.push(k);return read(book,m,k)};
+ const first=report();assert.equal(first.status,200);assert.equal(first.body.totals.present,2);assert.equal(first.body.months.length,12);
+ assert.deepEqual(reads,['2026-09','2026-10']);reads.length=0;
+ assert.equal(report().body.rows[0].monthly['2026-09'],1);assert.deepEqual(reads,[]);
+ put('2026-09',[{...entry,checked:false}]);reads.length=0;
+ assert.equal(report().body.totals.present,1);assert.deepEqual(reads,['2026-09']);
+});
+test('검증된 공개 초기 자료와 변경 없는 조회는 저장 잠금 중에도 반환한다',()=>{
+ const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});e.logout();
+ const first=e.call('/api/team/bootstrap',{},'GET').body;
+ e.context.LockService.getScriptLock=()=>({tryLock:()=>false});
+ const warm=e.call('/api/team/bootstrap',{},'GET');
+ assert.equal(warm.status,200);assert.equal(warm.body.timing.lockMs,0);assert.equal(warm.body.scope,'today');
+ assert.equal(e.call('/api/team/state?since='+first.revision,{},'GET').body.unchanged,true);
+ assert.equal(e.call('/api/team/checkin',{memberId:'person-1',requestId:crypto.randomUUID()}).status,409);
+});

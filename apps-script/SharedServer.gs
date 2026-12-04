@@ -333,7 +333,62 @@ function sharedAdminSnapshot_(config,month,today,revision){
 function sharedTodayCacheKey_(today,revision,holidays){return 'kiosk:v1:'+sharedHash_(sharedProps_().getProperty('SPREADSHEET_ID'))+':'+today+':'+revision+':'+holidays.fetchedAt}
 function sharedCacheToday_(key,data){try{var text=JSON.stringify(data);if(Utilities.newBlob(text,'application/json').getBytes().length<80000)CacheService.getScriptCache().put(key,text,300)}catch(error){/* A cache miss or capacity limit never prevents a verified response. */}}
 
-function sharedTeamStatus_(manifest,admin,staffId){return sharedReply_({service:'ch-team-api',configured:true,initialized:manifest.initialized,authenticated:admin,staffId:staffId,googleConfigured:!!sharedProps_().getProperty('SPREADSHEET_ID'),staffReportTabs:true,weekdayReportTabs:true,participantReportOwners:true,attendanceReceipt:true,reportOwnerHistory:true,memberPatch:true,caseManagerBatch:true,participationPeriods:true,programCheckin:true,programPurge:true,calendarNotes:true,calendarEntries:true,local:false,backend:'google'})}
+function sharedTeamStatus_(manifest,admin,staffId){return sharedReply_({service:'ch-team-api',configured:true,initialized:manifest.initialized,authenticated:admin,staffId:staffId,googleConfigured:!!sharedProps_().getProperty('SPREADSHEET_ID'),staffReportTabs:true,weekdayReportTabs:true,participantReportOwners:true,annualCounts:true,reportWorker:admin?sharedCanDeferReports_():undefined,attendanceReceipt:true,reportOwnerHistory:true,memberPatch:true,caseManagerBatch:true,participationPeriods:true,programCheckin:true,programPurge:true,calendarNotes:true,calendarEntries:true,local:false,backend:'google'})}
+// The manifest cell is the commit pointer. Read-only shortcuts never create sheets.
+function sharedCommittedManifest_(book){
+ var sheet=book.getSheetByName(SHARED_META_),raw=sheet&&sheet.getRange(1,1).getValue();
+ return raw?JSON.parse(raw):null;
+}
+function sharedFastState_(path,params,session,holidays,started){
+ var book=sharedBook_(),manifest=sharedCommittedManifest_(book);
+ if(!manifest||!manifest.initialized)return null;
+ var today=sharedToday_();
+ if(path==='/api/team/state'&&(!params.month||/^20\d\d-(0[1-9]|1[012])$/.test(params.month))&&Number(params.since)===manifest.revision)
+  return sharedReply_({unchanged:true,initialized:true,date:today,revision:manifest.revision});
+ if(session||!holidays)return null;
+ var raw=CacheService.getScriptCache().get(sharedTodayCacheKey_(today,manifest.revision,holidays));
+ if(!raw)return null;
+ var state=JSON.parse(raw);
+ if(state.scope!=='today'||!state.initialized||state.revision!==manifest.revision||state.date!==today||!Array.isArray(state.config?.members)||!Array.isArray(state.config?.schedules))return null;
+ if(path==='/api/team/bootstrap'){
+  state.team=sharedTeamStatus_(manifest,false,'').body;state.holidays=holidays;
+  state.timing={cacheHit:true,lockMs:0,totalMs:Date.now()-started};
+  console.log('bootstrap_timing '+JSON.stringify(state.timing));
+ }
+ return sharedReply_(state);
+}
+function sharedMonthlyCounts_(book,manifest,key,today){
+ var descriptor=manifest.months[key];if(!descriptor)return {};
+ var cache=CacheService.getScriptCache(),cacheKey='counts-v1:'+sharedReadCacheKey_(descriptor)+':'+(key>=today.slice(0,7)?today:'past');
+ try{var hit=cache.get(cacheKey);if(hit)return JSON.parse(hit)}catch(error){}
+ var byProgram=new Map();
+ sharedMonth_(book,manifest,key).entries.forEach(function(entry){
+  if(!byProgram.has(entry.programId))byProgram.set(entry.programId,new Set());
+  if(entry.checked&&entry.date<=today&&entry.date.slice(0,7)===key)byProgram.get(entry.programId).add(entry.date+':'+entry.memberId);
+ });
+ var result=Object.fromEntries(Array.from(byProgram,function(pair){return [pair[0],pair[1].size]}));
+ try{cache.put(cacheKey,JSON.stringify(result),21600)}catch(error){}
+ return result;
+}
+function sharedAnnualCounts_(year,scope,staffId){
+ if(!/^20\d\d$/.test(year)||['all','current','archived'].indexOf(scope)<0)return sharedReply_({error:'조회 조건을 확인해 주세요.'},400);
+ var book=sharedBook_(),manifest=sharedCommittedManifest_(book);
+ if(!manifest||!manifest.initialized)return sharedReply_({error:'공유 자료를 먼저 초기화해 주세요.'},409);
+ var config=sharedConfig_(book,manifest);
+ if(staffId&&!config.staff.some(function(staff){return staff.id===staffId&&staff.active!==false}))return sharedReply_({error:'관리자 인증이 필요합니다.'},401);
+ var model=sharedModel_(config,{entries:[],days:{}}),today=sharedToday_(),months=[],counts=[];
+ for(var n=1;n<=12;n++){
+  var month=year+'-'+('0'+n).slice(-2);months.push(month);counts.push(sharedMonthlyCounts_(book,manifest,month,today));
+ }
+ var rows=[];
+ config.programs.forEach(function(p){
+  if(scope!=='all'&&model.programArchived(p.id,today)!==(scope==='archived'))return;
+  if(p.active===false&&!counts.some(function(m){return Object.prototype.hasOwnProperty.call(m,p.id)}))return;
+  var monthly={},present=0;months.forEach(function(m,i){monthly[m]=Number(counts[i][p.id])||0;present+=monthly[m]});
+  rows.push({id:p.id,name:p.name,active:p.active!==false,monthly:monthly,totals:{present:present}});
+ });
+ return sharedReply_({kind:'all',compact:true,name:year+'년 프로그램 월별 실적',from:year+'-01-01',to:year+'-12-31',months:months,scope:scope,rows:rows.sort(function(a,b){return a.name.localeCompare(b.name,'ko')}),totals:{present:rows.reduce(function(n,r){return n+r.totals.present},0)}});
+}
 function sharedRpc(request,origin,channel){
  if(!sharedOriginAllowed_(origin)||!/^[-a-zA-Z0-9]{20,100}$/.test(channel||''))return sharedReply_({error:'허용되지 않은 연결입니다.'},403);
  if(!request||typeof request.path!=='string'||!['GET','POST'].includes(request.method)||JSON.stringify(request).length>1500000)return sharedReply_({error:'요청 형식 또는 크기 오류'},400);
@@ -350,6 +405,14 @@ function sharedRpc(request,origin,channel){
  if(bootstrap||path==='/api/team/state'&&!admin){try{startupHolidays=sharedHolidays_(sharedToday_().slice(0,4))}catch(error){return sharedReply_({ok:false,error:error.message},503)}}
  function mark(name){if(measured){var now=Date.now();timing[name]=now-phase;phase=now}}
  if(bootstrap)mark('holidayMs');
+ if(path==='/api/team/annual-counts'&&request.method==='POST'){
+  if(!admin)return sharedReply_({error:'관리자 인증이 필요합니다.'},401);
+  try{return sharedAnnualCounts_(String(request.input?.year||''),request.input?.scope||'all',staffId)}
+  catch(error){return sharedReply_({error:'공유 자료를 읽지 못했습니다. 다시 조회해 주세요.'},503)}
+ }
+ if(request.method==='GET'&&!staffId&&(bootstrap||path==='/api/team/state')&&(Number(params.since)>0||!session)){
+  try{var quick=sharedFastState_(path,params,session,startupHolidays,started);if(quick)return quick}catch(error){/* Fall back to the locked read. */}
+ }
  var lock=LockService.getScriptLock();
  if(!lock.tryLock(25000)){
   if(checkin)console.log('checkin_timing '+JSON.stringify({lockMs:Date.now()-started,result:'busy'}));
@@ -455,7 +518,8 @@ function sharedRpc(request,origin,channel){
     sharedSaveMonth_(book,manifest,key,month);sharedCommit_(book,manifest);
    }
    mark('reportStepMs');
-   return sharedAttendanceReply_(result,month,member.id,date,manifest.revision,!publicCheckin);
+   var receipt=sharedAttendanceReply_(result,month,member.id,date,manifest.revision,!publicCheckin);
+   receipt.body.timing=timing;return receipt;
   }
   if(!admin)return sharedReply_({error:'관리자 인증이 필요합니다.'},401);
   if(path==='/api/team/report-owner-history'&&request.method==='POST')return sharedChangeReportOwner_(book,manifest,config,input,today,actor);

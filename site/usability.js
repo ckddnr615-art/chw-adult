@@ -94,6 +94,7 @@ function openPublicCheckin(id,requestedSchedule,communityId=''){
  if(!confirm)return;
  confirm.onclick=async()=>{
   if(status(member)==='결석'){showAbsenceNotice();return}
+  const tappedAt=Date.now();
   replaceKioskDialog('<div role="status" aria-live="polite"><span class="saving-spinner" aria-hidden="true"></span><h2>출석을 기록하고 있어요</h2><p>'+esc(member.name)+' 님 · '+esc(schedule.program.name)+'</p><p>잠시 기다려 주세요. 여러 번 누르지 않아도 돼요.</p></div>');
   const spinner=$('#dialogcontent .saving-spinner'),dialog=$('#dialog');
   const isCurrent=()=>dialog.open&&dialog.contains(spinner);
@@ -103,6 +104,7 @@ function openPublicCheckin(id,requestedSchedule,communityId=''){
    if(!isCurrent())return;
    if(status(member)==='결석'){showAbsenceNotice();return}
    replaceKioskDialog(`<div role="status" class="kiosk-checkin-success"><span class="successmark" aria-hidden="true">✓</span><h2 tabindex="-1" id="kioskCheckinComplete">${esc(member.name)} 님,<br>출석이 완료됐어요.</h2><p>${esc(schedule.program.name)}</p><p>${esc(prettyDate)}</p></div>`);
+   globalThis.recordAttendanceTiming?.('출석 완료',Date.now()-tappedAt);
    $('#closeDialog').textContent='확인했어요';
    $('#kioskCheckinComplete').focus({preventScroll:true});
    say(member.name+' 님, '+schedule.program.name+' 출석이 완료됐어요.');
@@ -154,7 +156,7 @@ kiosk=function(){
  const selected=ready?selectedKioskProgram():null;
  const schedule=selected&&ManagementStore.scheduleSlot(selected)===period?selected:null;
  const message=team.error?'공동 저장을 연결하려면 직원에게 알려 주세요.':closed?`오늘은 ${esc(closed)}입니다.`:team.active&&!team.programCheckin?'프로그램 출석을 사용하려면 직원이 서버를 업데이트해야 해요.':!ready?'오늘 프로그램을 확인하고 있어요.':management.afternoonClosed(date)?'오늘은 오후 프로그램이 없어요.':'';
- return `<div class="kiosk-flow"><div class="welcome-line"><span>성인지원팀 · 출석하기</span>${clockMarkup()}</div>${message?`<p class="public-service-notice" role="status">${message}</p>`:''}<div class="compact-welcome">${bannerMarkup('kiosk')}</div>${!ready&&team.loading?window.KioskStartupPreview?.markup(date)||'':''}${ready?`<section class="kiosk-photo-entry"><button type="button" class="primary" id="startNameSearch" aria-controls="participantSearchPanel" aria-expanded="${participantSearchOpen}">이름으로 찾기</button><button type="button" class="secondary" id="kioskReadHelp">🔊 방법 듣기</button></section><section class="participant-search" id="participantSearchPanel" ${participantSearchOpen?'':'hidden'}><label for="participantSearch">참여자 이름</label><input type="search" id="participantSearch" autocomplete="off" value="${esc(participantSearchQuery)}"><div id="participantSearchResults" class="participant-search-results"></div></section><section class="kiosk-program-section"><h2>오늘 프로그램</h2>${kioskProgramChoices(schedules,period)}${schedule?kioskProgramSummary(schedule):''}</section>${kioskAffiliationChoices()}`:''}<div class="bottomhelp"><button id="askStaff" class="secondary">직원에게 도움 요청하기</button></div></div>`;
+ return `<div class="kiosk-flow"><div class="welcome-line"><span>성인지원팀 · 출석하기</span>${clockMarkup()}</div>${message?`<p class="public-service-notice" role="status">${message}</p>`:''}<div class="compact-welcome">${bannerMarkup('kiosk')}</div>${!ready&&team.loading?window.KioskStartupPreview?.markup(date)||'':''}${ready?`<section class="kiosk-photo-entry"><button type="button" class="primary" id="startNameSearch" aria-controls="participantSearchPanel" aria-expanded="${participantSearchOpen}">이름으로 찾기</button><button type="button" class="primary" id="startRoomSearch" aria-controls="kioskAffiliationTitle">내 대기실에서 찾기</button><button type="button" class="secondary" id="kioskReadHelp">🔊 방법 듣기</button></section><section class="participant-search" id="participantSearchPanel" ${participantSearchOpen?'':'hidden'}><label for="participantSearch">참여자 이름</label><input type="search" id="participantSearch" autocomplete="off" value="${esc(participantSearchQuery)}"><div id="participantSearchResults" class="participant-search-results"></div></section>${kioskAffiliationChoices()}<section class="kiosk-program-section"><h2>오늘 프로그램</h2>${kioskProgramChoices(schedules,period)}${schedule?kioskProgramSummary(schedule):''}</section>`:''}<div class="bottomhelp"><button id="askStaff" class="secondary">직원에게 도움 요청하기</button></div></div>`;
 };
 const previousPickerBind=bindManagement;
 bindManagement=function(page){
@@ -166,6 +168,7 @@ bindManagement=function(page){
   $('#startNameSearch').setAttribute('aria-expanded',String(participantSearchOpen));
   if(participantSearchOpen){$('#participantSearch').focus();say('이름을 입력해 주세요.')}
  };
+ $('#startRoomSearch').onclick=()=>{const first=document.querySelector('[data-kiosk-affiliation]');if(first){first.focus();say('기다리는 대기실을 골라 주세요.')}else toast('등록된 대기실이 없습니다.')};
  $('#kioskReadHelp').onclick=()=>say('이름으로 찾기를 누르거나, 아래에서 활동 전후에 기다리는 대기실을 골라 내 사진을 눌러 주세요.',true);
  bindParticipantSearch();
  document.querySelectorAll('[data-kiosk-affiliation]').forEach(button=>button.onclick=()=>{
@@ -241,11 +244,11 @@ function programStaffQuickEditor(schedule){
  if(schedule.reportAssignmentMode==='participant')return `<div class="program-staff-quick"><strong>참여자별 담당 분배</strong><p class="formhint">각 담당 직원에게 맡은 이용인의 실적만 기록합니다.</p><button class="secondary" data-assign="${esc(schedule.id)}">참여자별 담당 설정</button><details class="simple-advanced"><summary>기존 기록 변경</summary><button type="button" class="secondary" data-owner-history="${esc(schedule.id)}">기존 실적 담당자 변경</button></details></div>`;
  const draft=programStaffDrafts.get(schedule.id),program=management.find('programs',schedule.programId),ids=schedule.facilitatorIds||program?.facilitatorIds||[];
  const days=schedule.date?[new Date(schedule.date+'T12:00:00Z').getUTCDay()]:schedule.weekdays;
- return `<div class="program-staff-quick" data-quick-schedule="${esc(schedule.id)}">${days.map(day=>{
+ return `<details class="program-staff-quick compact-owner" ${draft?'open':''} data-quick-schedule="${esc(schedule.id)}"><summary>담당 · ${esc([...new Set(days.map(day=>management.find('staff',schedule.reportStaffByWeekday?.[day]||schedule.reportStaffId||(ids.length===1?ids[0]:''))?.name||'미지정'))].join(' · '))} 변경</summary>${days.map(day=>{
  const selected=draft?.assignments?.[day]??schedule.reportStaffByWeekday?.[day]??schedule.reportStaffId??(ids.length===1?ids[0]:'');
  const staff=management.data.staff.filter(staff=>staff.active!==false||staff.id===selected);
  return `<label>${schedule.date?'당일 담당': '일월화수목금토'[day]+'요일 담당'}<select data-quick-staff="${day}" aria-label="${esc(program?.name||'프로그램')} ${'일월화수목금토'[day]}요일 담당"><option value="">담당 직원 선택</option>${sortedOpts(staff,selected,staff=>staff.name+(staff.active===false?' (삭제)':''))}</select></label>`;
- }).join('')}<p class="quick-apply-summary">${esc(draft?.from||scheduleEditDate(schedule,date))}부터 적용</p><details class="simple-advanced" ${draft?.from&&draft.from!==scheduleEditDate(schedule,date)?'open':''}><summary>적용 날짜 변경</summary><label>언제부터 담당하나요?<input type="date" data-quick-from value="${esc(draft?.from||scheduleEditDate(schedule,date))}" ${schedule.date?'readonly':''} ${schedule.validFrom?'min="'+esc(schedule.validFrom)+'"':''} ${schedule.validTo?'max="'+esc(schedule.validTo)+'"':''}></label><p class="formhint">평소에는 그대로 저장하세요. 과거부터 담당했다면 날짜를 바꿔 주세요. 프로그램 운영 시작일은 바뀌지 않으며 이전 실적은 유지합니다.</p><button type="button" class="secondary" data-owner-history="${esc(schedule.id)}">기존 실적 담당자 변경</button></details><button type="button" class="primary" data-quick-staff-save ${!draft||draft.saving?'disabled':''}>${draft?.saving?'저장 중…':'담당자 저장'}</button><small data-quick-staff-error role="status">${esc(draft?.error||'')}</small></div>`;
+ }).join('')}<p class="quick-apply-summary">${esc(draft?.from||scheduleEditDate(schedule,date))}부터 적용</p><details class="simple-advanced" ${draft?.from&&draft.from!==scheduleEditDate(schedule,date)?'open':''}><summary>적용 날짜 변경</summary><label>언제부터 담당하나요?<input type="date" data-quick-from value="${esc(draft?.from||scheduleEditDate(schedule,date))}" ${schedule.date?'readonly':''} ${schedule.validFrom?'min="'+esc(schedule.validFrom)+'"':''} ${schedule.validTo?'max="'+esc(schedule.validTo)+'"':''}></label><p class="formhint">평소에는 그대로 저장하세요. 과거부터 담당했다면 날짜를 바꿔 주세요. 프로그램 운영 시작일은 바뀌지 않으며 이전 실적은 유지합니다.</p><button type="button" class="secondary" data-owner-history="${esc(schedule.id)}">기존 실적 담당자 변경</button></details><button type="button" class="primary" data-quick-staff-save ${!draft||draft.saving?'disabled':''}>${draft?.saving?'저장 중…':'담당자 저장'}</button><small data-quick-staff-error role="status">${esc(draft?.error||'')}</small></details>`;
 }
 function updateScheduleStaff(store,scheduleId,assignments,from){
  const schedule=store.find('schedules',scheduleId);if(!schedule||schedule.active===false)throw Error('변경할 일정을 다시 확인해 주세요.');

@@ -190,6 +190,11 @@ async function writeAttendance(memberId,d,value,publicCheckin=false,participatio
       const checked=kioskProgramCheckins[result.scheduleKey]||=[];
       if(!checked.includes(memberId))checked.push(memberId);
     }
+    if(result.timing){
+     globalThis.recordAttendanceTiming?.('출결 서버 잠금 대기',result.timing.lockMs);
+     globalThis.recordAttendanceTiming?.('출결 원본 쓰기',result.timing.attendanceWriteMs);
+     globalThis.recordAttendanceTiming?.('출결 요청 내 시트 작업',result.timing.reportStepMs);
+    }
     if(publicCheckin)return result;
     if(!applyStaffAttendanceState(result,memberId,result.date||d)){
      try{await loadTeamMonth(d.slice(0,7))}catch{team.refreshError='출결 저장 완료 · 최신 자료를 다시 확인해 주세요.'}
@@ -414,12 +419,33 @@ let sharedRefreshBusy=false;
 function sharedRefreshBlocked(){
  return (typeof changeAttendanceDate!=='undefined'&&changeAttendanceDate.busy)||!sharedScreenCanRefresh()||(typeof caseBulkSelected!=='undefined'&&caseBulkSelected.size>0)||(typeof memberRowDrafts!=='undefined'&&memberRowDrafts.size>0)||(typeof programStaffDrafts!=='undefined'&&programStaffDrafts.size>0);
 }
+// Retain only durations in this browser tab, including across a kiosk-to-admin login.
+function recordAttendanceTiming(label,ms){
+ if(!Number.isFinite(ms)||ms<0)return;
+ try{
+  const key='ch-attendance-timing-v1',samples=JSON.parse(sessionStorage.getItem(key)||'{}');
+  samples[label]=[...(samples[label]||[]),Math.round(ms)].slice(-100);
+  sessionStorage.setItem(key,JSON.stringify(samples));
+ }catch{}
+}
+function attendanceDiagnostics(){
+ let samples={};try{samples=JSON.parse(sessionStorage.getItem('ch-attendance-timing-v1')||'{}')}catch{}
+ const rows=Object.entries(samples).map(([label,values])=>{
+  const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);if(!sorted.length)return '';
+  const seconds=n=>(n/1000).toFixed(2)+'초';
+  return '<li>'+esc(label)+' · '+sorted.length+'회 · 평균 '+seconds(sorted.reduce((a,b)=>a+b,0)/sorted.length)+' · P95 '+seconds(sorted[Math.ceil(sorted.length*.95)-1])+'</li>';
+ }).join('');
+ const worker=team.reportWorker===true?'직원 시트는 출석 저장 후 자동 전송합니다.':team.reportWorker===false?'자동 전송 트리거를 확인해 주세요. 출석 저장 시 시트 작업도 처리할 수 있습니다.':'시트 자동 전송 상태 확인 전';
+ return '<details class="checkin-diagnostics"><summary>속도·시트 전송 상태</summary><p>'+worker+'</p><p>이 탭에서 최근 측정한 항목별 최대 100회입니다.</p>'+(rows?'<ul>'+rows+'</ul>':'<p>아직 측정 자료가 없습니다.</p>')+'</details>';
+}
 function syncSharedRefreshControl(){
  const header=document.querySelector('.headeractions');if(!header)return;
  let button=$('#refreshSharedChanges');
- if(!adminSession||document.body.classList.contains('participant-mode')){button?.remove();return}
+ if(!adminSession||document.body.classList.contains('participant-mode')){button?.remove();$('#sharedCheckedTime')?.remove();return}
  if(!button){button=document.createElement('button');button.id='refreshSharedChanges';button.type='button';button.className='secondary';button.onclick=refreshSharedChanges;header.prepend(button)}
- button.disabled=sharedRefreshBusy||team.loading;button.textContent=sharedRefreshBusy?'최신화 중…':'↻ 변경 최신화';button.title='다른 직원이 저장한 최신 일정·출결·운영 정보를 불러옵니다.'+(team.lastCheckedAt?' 마지막 확인 '+new Intl.DateTimeFormat('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Seoul'}).format(new Date(team.lastCheckedAt)):'');
+ button.disabled=sharedRefreshBusy||team.loading;button.textContent=sharedRefreshBusy?'최신화 중…':'↻ 변경 최신화';const stamp=team.lastCheckedAt?new Date(team.lastCheckedAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}):'확인 전';
+ let label=$('#sharedCheckedTime');if(!label){label=document.createElement('small');label.id='sharedCheckedTime';button.after(label)}label.textContent='마지막 확인 '+stamp;
+ button.title='다른 직원이 저장한 최신 일정·출결·운영 정보를 불러옵니다.'+(team.lastCheckedAt?' 마지막 확인 '+new Intl.DateTimeFormat('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Seoul'}).format(new Date(team.lastCheckedAt)):'');
 }
 async function refreshSharedChanges(){
  if(sharedRefreshBusy)return;
@@ -463,6 +489,10 @@ async function bootTeam(){
  }catch(error){team.configured=true;team.error=error.message||'Google 공동 저장 연결 설정을 확인해 주세요.';adminSession=false}
  finally{
   team.loading=false;team.startupMs=Date.now()-started;render();
+  if(globalThis.document?.querySelector('#startNameSearch')){
+   recordAttendanceTiming('페이지 열기 → 출석 가능',performance.now());
+   const paint=performance.getEntriesByName('first-contentful-paint')[0];if(paint)recordAttendanceTiming('첫 화면 표시',paint.startTime);
+  }
   const main=$('#main');if(main){
    const transport=typeof window!=='undefined'?window.googleLoadTiming?.():null,request=transport?.requests?.filter(r=>r.path==='/api/team/bootstrap').slice(-1)[0];
    main.dataset.startupMode=team.startupMode||'error';main.dataset.startupMs=String(team.startupMs);main.dataset.startupServerMs=String(team.startupServerTiming?.totalMs||0);

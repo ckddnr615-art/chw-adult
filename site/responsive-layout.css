@@ -66,3 +66,19 @@
  dialog .program-save-actions{background:#fff;display:grid;grid-template-columns:1fr}
  dialog .program-save-actions button{min-width:0}
 }
+
+.compact-owner > summary {cursor:pointer;font-weight:700;padding:9px 4px}
+.compact-owner[open] > summary {margin-bottom:10px}
+.program-staff-quick.compact-owner:not([open]) {display:block}
+.checkin-diagnostics {margin:10px 0;font-size:1rem}
+.checkin-diagnostics summary {cursor:pointer}
+.sheet-outcome {display:block;font-size:.94rem;line-height:1.5;font-weight:600}
+.program-report-grid tbody th:first-child,.program-report-grid thead th:first-child {position:sticky;left:0;z-index:1;background:var(--surface,#f5f8fc)}
+@media screen and (max-width:760px){
+ .kiosk-photo-entry {display:flex;flex-wrap:wrap;gap:8px}
+ .kiosk-photo-entry button.primary {flex:1 1 9rem;min-height:52px}
+ .integrated-program-table .compact-owner {width:100%}
+}
+
+.kiosk-photo-entry #startRoomSearch {min-height:64px;padding:12px 22px;font-size:21px}
+#sharedCheckedTime {align-self:center;font-variant-numeric:tabular-nums}

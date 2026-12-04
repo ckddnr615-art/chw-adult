@@ -68,7 +68,7 @@ test('로그인 시계는 남은 시간과 5분 전 경고를 표시한다',()=>
 });
 
 test('프로그램 목록은 일정마다 삭제 버튼을 만들고 하나를 삭제해도 다른 일정은 남는다',()=>{
- const f=fixture(),r=context.saveProgramWithSchedule(f.store,f.program,f.schedule,'2026-10-29');
+ const f=fixture(),r=context.saveProgramWithSchedule(f.store,f.program,{...f.schedule,weekdays:[1]},'2026-10-29');
  const second=f.store.save('schedules','',{...f.schedule,programId:r.program.id,weekdays:[2]},'2026-10-29');
  const admin=fs.readFileSync(require.resolve('../site/admin.js'),'utf8');
  const catalog=vm.runInNewContext(admin.slice(admin.indexOf('function integratedProgramCatalog('),admin.indexOf('function programCatalogPage('))+';integratedProgramCatalog',{
@@ -77,6 +77,24 @@ test('프로그램 목록은 일정마다 삭제 버튼을 만들고 하나를 �
  const html=catalog();assert.ok(html.includes('data-delete="schedules:'+r.schedule.id+'"'));assert.ok(html.includes('data-delete="schedules:'+second.id+'"'));assert.match(html,/이 일정 삭제/);assert.match(html,/프로그램 전체 관리/);
  f.store.remove('schedules',r.schedule.id);assert.equal(f.store.find('programs',r.program.id).active,true);assert.equal(f.store.find('schedules',second.id).active,true);
  assert.ok(f.store.schedulesOn('2026-11-03').some(s=>s.id===second.id));
+});
+
+test('보관 복구는 같은 프로그램을 다시 표시하고 기간 종료 일정은 새 운영일 입력을 기다린다',()=>{
+ const f=fixture(),day='2026-12-04';
+ const {program,schedule}=context.saveProgramWithSchedule(f.store,f.program,f.schedule,day);
+ f.store.remove('programs',program.id);program.selectionHidden=true;
+ const admin=fs.readFileSync(require.resolve('../site/admin.js'),'utf8'),forms=[];
+ const ctx=vm.createContext({management:f.store,date:day,transaction:fn=>{fn();return true},render(){},toast(){},openProgramRegistration:(...args)=>forms.push(args)});
+ vm.runInContext(admin.slice(admin.indexOf('function showOperatingCatalog('),admin.indexOf('async function showProgramPurgeJobs(')),ctx);
+ ctx.returnProgramToCatalog(program.id);
+ assert.equal(f.store.programArchived(program.id,day),false);
+ assert.equal(f.store.find('programs',program.id).selectionHidden,false);
+ assert.equal(ctx.programCatalogScope,'current');
+ schedule.validTo='2026-12-01';
+ const before=JSON.stringify(f.store.data);
+ ctx.returnProgramToCatalog(program.id);
+ assert.equal(forms[0][0],program.id);assert.equal(forms[0][1],'new');assert.equal(forms[0][2].restore,true);
+ assert.equal(JSON.stringify(f.store.data),before);
 });
 
 test('화수 반복을 요일별로 분리하면 직원과 참여자를 독립적으로 배정할 수 있다',()=>{
