@@ -893,3 +893,15 @@ test('휴관일을 이전 달에서 옮기면 두 달만 재집계 대상이 된
  const e=environment(),match=e.context.sharedChangedDates_([{type:'closures',before:{date:'2026-08-31'},after:{date:'2026-10-01'}}]);
  assert.deepEqual(['2026-07','2026-08','2026-09','2026-10','2026-11'].filter(match.month),['2026-08','2026-10']);
 });
+
+test('직원이 다음 달 출석을 입력·취소·재입력하면 운영일 전 시트 전송과 실적 집계는 대기한다',()=>{
+ const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});
+ const date='2026-11-05',save=status=>e.call('/api/team/attendance',{memberId:'person-1',date,status,requestId:crypto.randomUUID()});
+ assert.equal(save('출석').status,200);assert.equal(save('결석').status,200);assert.equal(save('출석').status,200);
+ assert.equal(e.call('/api/team/state?month=2026-11',{},'GET').body.records[date+':person-1'],'출석');
+ assert.equal(e.call('/api/team/annual-counts',{year:'2026',scope:'all'}).body.totals.present,0);
+ e.call('/api/team/maintenance');assert.equal(e.sheets.has('검증 실적'),false);
+ e.context.sharedToday_=()=>date;
+ e.call('/api/team/maintenance');assert.ok(e.sheets.has('검증 실적'));
+ assert.equal(e.call('/api/team/annual-counts',{year:'2026',scope:'all'}).body.totals.present,1);
+});

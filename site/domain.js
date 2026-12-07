@@ -176,7 +176,7 @@
       const item=this.find(type,id);if(!item||item.active===false)throw Error('이미 삭제된 항목입니다.');
       const linked=type==='communities'?this.list('members').some(p=>p.communityId===id)||this.list('areas').some(a=>a.communityId===id):type==='areas'?this.list('programs').some(p=>p.areaId===id):type==='programs'?this.list('schedules').some(s=>s.programId===id):type==='staff'?this.list('programs').some(p=>(p.facilitatorIds||[]).includes(id))||this.list('schedules').some(s=>(s.facilitatorIds||[]).includes(id))||this.data.caseAssignments.some(a=>a.staffId===id&&a.active!==false&&!a.to&&this.find('members',a.memberId)?.active!==false):false;
       if(linked&&type!=='programs')throw Error('연결된 현재 항목이 있습니다. 먼저 소속을 변경하거나 하위 항목을 삭제해 주세요.');
-      const before=clone(item);item.active=false;item.deletedAt=new Date().toISOString();this.audit('삭제',type,id,before,item);
+      const before=clone(item);item.active=false;if(type==='programs')item.catalogDisposition='deleted';item.deletedAt=new Date().toISOString();this.audit('삭제',type,id,before,item);
     }
     captureDays(records){
       for(const [key,status] of Object.entries(records)){
@@ -208,6 +208,14 @@
     static closureContains(item,d){return item.date<=d&&d<=(item.endDate||item.date)}
     static validateClosure(item){for(const d of [item.date,item.endDate||item.date]){if(typeof d!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d+'T12:00:00Z'))||new Date(d+'T12:00:00Z').toISOString().slice(0,10)!==d)throw Error('올바른 휴무 날짜를 입력해 주세요.')}if((item.endDate||item.date)<item.date)throw Error('종료일은 시작일 이후로 선택해 주세요.');if(typeof item.name!=='string'||!item.name.trim()||item.name.length>80)throw Error('휴무 이름은 1~80자로 입력해 주세요.');if(typeof item.active!=='boolean')throw Error('휴무 상태를 확인해 주세요.')}
     holidayName(d){return [this.holidays?.[d],...(this.data.closures||[]).filter(c=>c.active!==false&&ManagementStore.closureContains(c,d)).map(c=>c.name)].filter(Boolean).join(' · ')}
+    programListState(program,today){
+      if(program.active===false&&(program.catalogDisposition==='deleted'||(!program.catalogDisposition&&program.deletedAt)))return 'deleted';
+      return this.programArchived(program.id,today)?'archived':'current';
+    }
+    programMatchesScope(program,today,scope){
+      const state=this.programListState(program,today);
+      return scope==='all'?state!=='deleted':state===scope;
+    }
     programArchived(id,today){
       const program=this.find('programs',id);if(!program||program.active===false)return true;
       const schedules=this.data.schedules.filter(s=>s.programId===id&&s.active!==false&&(!s.validFrom||!s.validTo||s.validFrom<=s.validTo));

@@ -13,7 +13,7 @@ test('프로그램 드롭다운에는 삭제된 커뮤니티 접두어 없이 �
 });
 test('실적 조회에는 제외 항목 조회만 남기고 목록 제외·복원 버튼을 제공하지 않는다',()=>{
  const source=fs.readFileSync(require.resolve('../site/program-reports.js'),'utf8');
- const ctx=vm.createContext({date:'2026-11-26',programSelectionItems:selection,management:{data:{programs:[{id:'p',name:'활동'}]},programArchived:()=>false},esc:String});
+ const ctx=vm.createContext({date:'2026-11-26',programSelectionItems:selection,management:{data:{programs:[{id:'p',name:'활동'}]},programMatchesScope:()=>true},esc:String});
  vm.runInContext(source.slice(0,source.indexOf('function programReportWeeks(')),ctx);vm.runInContext("programReportState.programId='p'",ctx);
  const html=ctx.programReportFilters();assert.match(html,/programReportShowHidden/);assert.doesNotMatch(html,/programReportListToggle|<button[^>]*>목록에서 제외/);assert.match(html,/제외·복원은 프로그램 관리/);
 });

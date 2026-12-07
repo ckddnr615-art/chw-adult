@@ -38,6 +38,7 @@ function sharedMonthPending_(month){return !!((month.reconcile||[]).length||Obje
 function sharedSaveMonth_(book,manifest,month,value){var descriptor=sharedWrite_(book,'M_'+month.replace('-','_'),manifest.months[month],value);descriptor.pending=sharedMonthPending_(value);
  var pending=Object.values(value.reports||{}).filter(function(r){return r.sync!=='synced'});
  descriptor.queueCount=pending.length;
+ if(pending.length&&!(value.reconcile||[]).length)descriptor.nextReportDate=pending.reduce(function(first,r){return r.entry.date<first?r.entry.date:first},pending[0].entry.date);
  if(pending.length){descriptor.oldestQueued=pending.reduce(function(first,r){return r.queuedAt&&(!first||r.queuedAt<first)?r.queuedAt:first},'');if(pending.some(function(r){return !r.queuedAt}))descriptor.queueTimeUnknown=true}
  if(value.lastReportSuccess)descriptor.lastReportSuccess=value.lastReportSuccess;
  manifest.months[month]=descriptor}
@@ -125,7 +126,8 @@ function sharedApplyReportSync_(month,reports){
  });
 }
 function sharedFlushMonth_(month,limit,deadline,book){
- var reports=Object.values(month.reports).filter(function(report){return report.sync!=='synced'});
+ var today=sharedToday_();
+ var reports=Object.values(month.reports).filter(function(report){return report.sync!=='synced'&&report.entry.date<=today});
  if(!reports.length)return 0;
  if(!sharedReportsConfigured_()&&!Object.values(month.reports).some(function(report){return Array.isArray(report.entry.reportStaff)}))return 0;
  var count=0,props=sharedProps_(),context=performanceWriteContext_(book||sharedBook_());
@@ -177,11 +179,11 @@ function sharedReconcile_(config,month,limit){
  var processed=0;while(month.reconcile.length&&processed<limit){var key=month.reconcile[0],date=key.slice(0,10),memberId=key.slice(11);if(month.records[key]==='출석')sharedApply_(config,month,memberId,date,'출석',true);month.reconcile.shift();processed++}return processed;
 }
 function sharedChangedDates_(changes){
- var today=sharedToday_(),dates=new Set(),ranges=[];
+ var dates=new Set(),ranges=[];
  changes.forEach(function(c){if(c.type==='closures'){[c.before,c.after].filter(Boolean).forEach(function(v){ranges.push([v.date,v.endDate||v.date])})}
-  if(c.type==='scheduleOverrides'&&c.after.active!==false&&c.after.recalculateAttendance===true&&c.after.date<=today)dates.add(c.after.date);
- });var match=function(date){return date<=today&&(dates.has(date)||ranges.some(function(r){return r[0]<=date&&date<=r[1]}))};match.active=dates.size>0||ranges.length>0;
- match.month=function(key){return key<=today.slice(0,7)&&(Array.from(dates).some(function(d){return d.startsWith(key)&&d<=today})||ranges.some(function(r){return r[0]<=today&&r[0].slice(0,7)<=key&&key<=r[1].slice(0,7)}))};return match;
+  if(c.type==='scheduleOverrides'&&c.after.active!==false&&(c.after.recalculateAttendance===true||c.after.date>sharedToday_()))dates.add(c.after.date);
+ });var match=function(date){return dates.has(date)||ranges.some(function(r){return r[0]<=date&&date<=r[1]})};match.active=dates.size>0||ranges.length>0;
+ match.month=function(key){return Array.from(dates).some(function(d){return d.startsWith(key)})||ranges.some(function(r){return r[0].slice(0,7)<=key&&key<=r[1].slice(0,7)})};return match;
 }
 function sharedSyncReportTabNames_(book,changes){
  if(!sharedReportsConfigured_())return;
@@ -377,7 +379,7 @@ function sharedMonthlyCounts_(book,manifest,key,today){
  return result;
 }
 function sharedAnnualCounts_(year,scope,staffId){
- if(!/^20\d\d$/.test(year)||['all','current','archived'].indexOf(scope)<0)return sharedReply_({error:'조회 조건을 확인해 주세요.'},400);
+ if(!/^20\d\d$/.test(year)||['all','current','archived','deleted'].indexOf(scope)<0)return sharedReply_({error:'조회 조건을 확인해 주세요.'},400);
  var book=sharedBook_(),manifest=sharedCommittedManifest_(book);
  if(!manifest||!manifest.initialized)return sharedReply_({error:'공유 자료를 먼저 초기화해 주세요.'},409);
  var config=sharedConfig_(book,manifest);
@@ -388,10 +390,10 @@ function sharedAnnualCounts_(year,scope,staffId){
  }
  var rows=[];
  config.programs.forEach(function(p){
-  if(scope!=='all'&&model.programArchived(p.id,today)!==(scope==='archived'))return;
-  if(p.active===false&&!counts.some(function(m){return Object.prototype.hasOwnProperty.call(m,p.id)}))return;
+  if(!model.programMatchesScope(p,today,scope))return;
+  if(scope!=='deleted'&&p.active===false&&!counts.some(function(m){return Object.prototype.hasOwnProperty.call(m,p.id)}))return;
   var monthly={},present=0;months.forEach(function(m,i){monthly[m]=Number(counts[i][p.id])||0;present+=monthly[m]});
-  rows.push({id:p.id,name:p.name,active:p.active!==false,monthly:monthly,totals:{present:present}});
+  rows.push({id:p.id,name:p.name,active:p.active!==false,listState:model.programListState(p,today),monthly:monthly,totals:{present:present}});
  });
  return sharedReply_({kind:'all',compact:true,name:year+'년 프로그램 월별 실적',from:year+'-01-01',to:year+'-12-31',months:months,scope:scope,rows:rows.sort(function(a,b){return a.name.localeCompare(b.name,'ko')}),totals:{present:rows.reduce(function(n,r){return n+r.totals.present},0)}});
 }
@@ -473,7 +475,7 @@ function sharedRpc(request,origin,channel){
    var publicCheckin=path==='/api/team/checkin';if(!publicCheckin&&!admin)return sharedReply_({error:'관리자 인증이 필요합니다.'},401);
    if(!manifest.initialized)return sharedReply_({error:'운영 자료를 먼저 초기화해 주세요.'},409);
    var date=publicCheckin?today:input.date,status=publicCheckin?'출석':input.status,member=config.members.find(function(m){return m.id===input.memberId&&m.active!==false});
-   if(!member||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today||!['출석','결석',''].includes(status)||!/^[-a-zA-Z0-9]{8,100}$/.test(input.requestId||''))return sharedReply_({error:'출결 요청 오류'},400);
+   if(!member||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||!['출석','결석',''].includes(status)||!/^[-a-zA-Z0-9]{8,100}$/.test(input.requestId||''))return sharedReply_({error:'출결 요청 오류'},400);
    var key=date.slice(0,7),month=sharedMonth_(book,manifest,key);
    mark('monthReadMs');
    var currentStatus=month.records[date+':'+member.id]||'';
@@ -592,7 +594,7 @@ function sharedRpc(request,origin,channel){
   }
   if(path==='/api/team/program-attendance'&&request.method==='POST'){
    var d=input.date,monthKey=String(d||'').slice(0,7);
-   if(!config||!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>today||typeof input.checked!=='boolean'||!Number.isInteger(input.expectedVersion)||input.expectedVersion<0)return sharedReply_({error:'참여 실적 정정 요청을 확인해 주세요.'},400);
+   if(!config||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d+'T12:00:00Z'))||new Date(d+'T12:00:00Z').toISOString().slice(0,10)!==d||typeof input.checked!=='boolean'||!Number.isInteger(input.expectedVersion)||input.expectedVersion<0)return sharedReply_({error:'참여 실적 정정 요청을 확인해 주세요.'},400);
    var month=sharedMonth_(book,manifest,monthKey),model=sharedModel_(config,month);
    if((config.purgeJobs||[]).some(function(job){return job.scheduleIds.includes(input.scheduleId)||month.entries.some(function(e){return e.id===input.entryId&&e.programId===job.programId})}))return sharedReply_({error:'완전 삭제 중인 프로그램은 정정할 수 없습니다.'},409);
    model.holidays=sharedHolidays_(d.slice(0,4)).dates;
@@ -649,12 +651,12 @@ function sharedRpc(request,origin,channel){
    if((config.purgeJobs||[]).length){sharedAdvanceProgramPurge_(book,manifest,config,config.purgeJobs[0]);config=sharedConfig_(book,manifest)}
    var budget=3,reportBudget=12,deadline=Date.now()+4000,remaining=0,remainingReports=0,anyChanged=false,metadataChanged=false;
    Object.keys(manifest.months).reverse().forEach(function(key){
-    if(manifest.months[key].pending===false)return;
+    if(manifest.months[key].pending===false||manifest.months[key].nextReportDate>today)return;
     var month=sharedMonth_(book,manifest,key),changed=false;
     if(budget>0&&Date.now()<deadline){var done=sharedReconcile_(config,month,budget);budget-=done;changed=done>0}
     if(reportBudget>0){var flushed=sharedFlushMonth_(month,reportBudget,deadline,book);reportBudget-=flushed;if(flushed)changed=true}
     remaining+=month.reconcile.length;
-    remainingReports+=Object.keys(month.reports).filter(function(id){return month.reports[id].sync!=='synced'}).length;
+    remainingReports+=Object.keys(month.reports).filter(function(id){return month.reports[id].sync!=='synced'&&month.reports[id].entry.date<=today}).length;
     if(changed){sharedSaveMonth_(book,manifest,key,month);anyChanged=true}
     else if(manifest.months[key].pending!==sharedMonthPending_(month)){manifest.months[key].pending=sharedMonthPending_(month);metadataChanged=true}
    });

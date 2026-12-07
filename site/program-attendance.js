@@ -86,13 +86,13 @@ function programAttendancePanel(){
   return `<section class="panel program-attendance" id="programAttendancePanel">
     <h2>프로그램별 출결·실적</h2>
     <div class="filters">
-      <label>기준일 <input id="programAttendanceDate" type="date" max="${date}" value="${day}"></label>
+      <label>기준일 <input id="programAttendanceDate" type="date" value="${day}"></label>
       <label>진행 직원 <select id="programAttendanceStaff"><option value="">전체 직원</option>${opts(management.list('staff'),programAttendanceStaff)}</select></label>
       <button class="secondary" id="refreshProgramAttendance">새로 확인</button>
       <button class="secondary" id="addProgramAttendance" ${team.active&&team.authenticated?'':'disabled'}>＋ 대체 참여 기록</button>
     </div>
     ${management.afternoonClosed(day)?'<p class="notice">첫째 수요일 오후 프로그램 없음</p>':''}
-    <p class="formhint">출석 연동은 배정표를 기준으로 생성됩니다. 실제 참여나 불참을 확인한 뒤 정정할 수 있습니다.</p>
+    <p class="formhint">${day>date?'미리 입력한 출결은 해당 날짜부터 실적에 반영됩니다. ':''}출석 연동은 배정표를 기준으로 생성됩니다. 실제 참여나 불참을 확인한 뒤 정정할 수 있습니다.</p>
     <p id="programAttendanceFeedback" role="status"></p>
     ${groups.map(group=>`<details class="program-attendance-group" data-program-group="${esc(group.id)}" ${openProgramGroups.has(group.id)?'open':''}>
       <summary><strong>${esc(group.name)}</strong><span>실적 ${group.count}명 · ${group.sessions.length}회차</span></summary>

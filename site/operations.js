@@ -269,7 +269,7 @@ function patchPhotos(){
 }
 render=function(){if(location.hash.split('/')[0]==='#attendance')programAttendanceDate=selectedDate;if(location.hash==='#performance')history.replaceState(null,'','#attendance');previousOperationsRender();showTeamStatus();patchPhotos();holidayNotice();if(location.hash.split('/')[0]==='#attendance'&&$('#main .panel')){$('#main .panel').insertAdjacentHTML('beforeend',automaticLedger(selectedDate));$('#main .panel').insertAdjacentHTML('beforebegin',programAttendancePanel());bindProgramAttendance();if($('#exportLinkedEntries'))$('#exportLinkedEntries').onclick=()=>exportEntries(management.data.entries.filter(e=>e.date===selectedDate),'출석연동_실적_'+selectedDate+'.csv')}};
 openEditor=function(type,id=''){if(type==='closures')return openClosureEditor(id);if(type==='members')return openMemberPhotoEditor(id);return previousPhotoEditor(type,id)};
-editDay=function(key){const d=key.slice(0,10),id=key.slice(11),member=management.find('members',id);if(d>date){toast('미래 출결을 입력할 수 없습니다.');return}modal(`<h2>${esc(member.name)} · ${d}</h2><form id="linkedDayForm" class="entityform"><label>출결 상태<select name="status">${attendanceOptionMarkup(id,d)}</select></label><p class="formhint">출석 이외 상태로 바꾸면 그날 연결된 실적을 모두 취소합니다. 결석은 월별 출석부에 O로만 표시합니다.</p><p id="linkedDayError" role="alert"></p><button class="primary" type="submit">출결과 연결 실적 저장</button></form>`);$('#linkedDayForm').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;try{const result=await saveAttendanceOption(id,d,new FormData(e.target).get('status'));$('#dialog').close();toast(staffAttendanceMessage(result))}catch(error){$('#linkedDayError').textContent=error.message;e.submitter.disabled=false}}};
+editDay=function(key){const d=key.slice(0,10),id=key.slice(11),member=management.find('members',id);modal(`<h2>${esc(member.name)} · ${d}</h2><form id="linkedDayForm" class="entityform"><label>출결 상태<select name="status">${attendanceOptionMarkup(id,d)}</select></label><p class="formhint">출석 이외 상태로 바꾸면 그날 연결된 실적을 모두 취소합니다. 결석은 월별 출석부에 O로만 표시합니다.</p><p id="linkedDayError" role="alert"></p><button class="primary" type="submit">출결과 연결 실적 저장</button></form>`);$('#linkedDayForm').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;try{const result=await saveAttendanceOption(id,d,new FormData(e.target).get('status'));$('#dialog').close();toast(staffAttendanceMessage(result))}catch(error){$('#linkedDayError').textContent=error.message;e.submitter.disabled=false}}};
 function staffAttendanceMessage(result){
   const receipt=result?.reportReceipt;
   if(!receipt)return '출결을 저장했습니다.';
@@ -322,7 +322,7 @@ async function saveAttendanceOption(id,day,value){
 }
 async function changeAttendanceDate(day,force=false){
  const previous=selectedDate,inputs=[$('#filterDate'),$('#programAttendanceDate')].filter(Boolean);
- const valid=/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day+'T12:00:00Z'))&&new Date(day+'T12:00:00Z').toISOString().slice(0,10)===day&&day<=date;
+ const valid=/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day+'T12:00:00Z'))&&new Date(day+'T12:00:00Z').toISOString().slice(0,10)===day;
  if(changeAttendanceDate.busy){for(const input of inputs)input.value=changeAttendanceDate.pendingDay;return}
  if(!valid||commitAttendance.pending?.size){
   for(const input of inputs)input.value=previous;
@@ -469,7 +469,7 @@ function syncSharedRefreshControl(){
  if(!adminSession||document.body.classList.contains('participant-mode')){button?.remove();$('#sharedCheckedTime')?.remove();return}
  if(!button){button=document.createElement('button');button.id='refreshSharedChanges';button.type='button';button.className='secondary';button.onclick=refreshSharedChanges;header.prepend(button)}
  button.disabled=sharedRefreshBusy||team.loading;button.textContent=sharedRefreshBusy?'최신화 중…':'↻ 변경 최신화';const stamp=team.lastCheckedAt?new Date(team.lastCheckedAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}):'확인 전';
- let label=$('#sharedCheckedTime');if(!label){label=document.createElement('small');label.id='sharedCheckedTime';button.after(label)}label.textContent='마지막 확인 '+stamp+(configPending||configSaving||sharedRefreshBlocked()?' · 편집 중, 자동 최신화 일시 정지':'');
+ let label=$('#sharedCheckedTime');if(!label){label=document.createElement('span');label.id='sharedCheckedTime';header.prepend(label)}label.textContent='마지막 확인 '+stamp+(configPending||configSaving||sharedRefreshBlocked()?' · 편집 중, 자동 최신화 일시 정지':'');
  button.title='다른 직원이 저장한 최신 일정·출결·운영 정보를 불러옵니다.'+(team.lastCheckedAt?' 마지막 확인 '+new Intl.DateTimeFormat('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Seoul'}).format(new Date(team.lastCheckedAt)):'');
 }
 async function refreshSharedChanges(){

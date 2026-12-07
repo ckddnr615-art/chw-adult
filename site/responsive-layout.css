@@ -80,9 +80,11 @@
  .integrated-program-table .compact-owner {width:100%}
 }
 
-.kiosk-photo-entry #startRoomSearch {min-height:64px;padding:12px 22px;font-size:21px}
 #sharedCheckedTime {align-self:center;font-variant-numeric:tabular-nums}
 
-.entry-room-symbols {display:inline-flex;gap:2px;align-items:center;vertical-align:middle}
-.entry-room-symbols svg {width:.75em;height:.75em}
 .program-report-grid .report-count {min-width:2.75rem;min-height:2.75rem;text-decoration:underline;color:inherit}
+
+.staff-desk .staff-desk-table th,.staff-desk .staff-desk-table td {white-space:normal;overflow-wrap:anywhere}
+.staff-desk .staff-desk-table thead th:first-child {width:19%}
+.staff-desk .staff-desk-table thead th:last-child {width:44%}
+.headeractions #sharedCheckedTime {order:-1;display:inline-flex;align-items:center;padding:.5em .8em;border:1px solid #cbd6e5;border-radius:8px;background:#f2f6fb;color:#25456e;font:inherit;font-size:1rem;font-weight:600;line-height:1.35;white-space:normal}

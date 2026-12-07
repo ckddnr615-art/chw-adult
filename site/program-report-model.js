@@ -48,8 +48,8 @@
   const totals={operating:0,expected:0,present:0,absent:0,pending:0,future:0,unique:0,personDays:0};
   const monthKeys=months(from,to);
   for(const program of store.data.programs){
-   if(scope!=='all'&&store.programArchived(program.id,today)!==(scope==='archived'))continue;
-   if(program.active===false&&!byProgram.has(program.id)&&!range.some(d=>schedules.get(d).some(s=>s.program.id===program.id)))continue;
+   if(!store.programMatchesScope(program,today,scope))continue;
+   if(scope!=='deleted'&&program.active===false&&!byProgram.has(program.id)&&!range.some(d=>schedules.get(d).some(s=>s.program.id===program.id)))continue;
    const report=build(store,records,{programId:program.id,from,to,today},{schedules,entries:byProgram.get(program.id)||[]});
    const monthly=Object.fromEntries(monthKeys.map(key=>[key,0])),staff=new Set();
    for(const entry of report.actual){people.add(entry.memberId);personDays.add(entry.date+':'+entry.memberId);monthly[entry.date.slice(0,7)]++;if(entry.staff!=='실적 담당 미지정')entry.staff.split(' · ').forEach(name=>staff.add(name));
@@ -57,11 +57,11 @@
    }
    for(const key of ['operating','expected','present','absent','pending','future'])totals[key]+=report.totals[key];
    for(const week of report.weeks){if(!weekTotals.has(week.key))weekTotals.set(week.key,{...week,unique:0,operating:0,expected:0,present:0,absent:0,pending:0,future:0});const total=weekTotals.get(week.key);for(const key of ['operating','expected','present','absent','pending','future'])total[key]+=week[key]}
-   rows.push({id:program.id,name:program.name,active:program.active!==false,totals:report.totals,staff:[...staff].join(' · ')||'참여 실적 없음',weekly:Object.fromEntries(report.weeks.map(w=>[w.key,w.present])),monthly});
+   rows.push({id:program.id,name:program.name,active:program.active!==false,listState:store.programListState(program,today),totals:report.totals,staff:[...staff].join(' · ')||'참여 실적 없음',weekly:Object.fromEntries(report.weeks.map(w=>[w.key,w.present])),monthly});
   }
   totals.unique=people.size;totals.personDays=personDays.size;
   const weeks=[...weekTotals.values()].map(week=>({...week,unique:weeklyPeople.get(week.key)?.size||0}));
-  return {kind:'all',name:(scope==='archived'?'종료·보관 프로그램':scope==='current'?'운영·예정 프로그램':'전체 프로그램')+' 통합',scope,from,to,days:range,months:monthKeys,weeks,rows:rows.sort((a,b)=>a.name.localeCompare(b.name,'ko')),totals};
+  return {kind:'all',name:(scope==='deleted'?'삭제·이전 미분류 프로그램':scope==='archived'?'종료·보관 프로그램':scope==='current'?'운영·예정 프로그램':'전체 프로그램')+' 통합',scope,from,to,days:range,months:monthKeys,weeks,rows:rows.sort((a,b)=>a.name.localeCompare(b.name,'ko')),totals};
  }
  const api={build,buildAll,dates,months};if(typeof module!=='undefined')module.exports=api;else root.ProgramReports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

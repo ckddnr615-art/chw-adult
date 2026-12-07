@@ -16,9 +16,9 @@ test('기준일 변경 즉시 위아래 날짜를 맞추고 한 번 조회한 �
 });
 test('조회 실패·잘못된 날짜·저장 중에는 두 날짜를 함께 복구하고 출결을 변경하지 않는다',async()=>{
  const e=setup(),work=e.ctx.changeAttendanceDate('2026-09-21');e.fail();await work;assert.equal(e.ctx.selectedDate,'2026-10-05');assert.equal(e.nodes['#filterDate'].value,'2026-10-05');assert.equal(e.nodes['#programAttendanceDate'].value,'2026-10-05');assert.match(e.messages[0],/조회 실패/);
- await e.ctx.changeAttendanceDate('2026-02-30');await e.ctx.changeAttendanceDate('2026-12-01');assert.equal(e.calls.length,1);
+ await e.ctx.changeAttendanceDate('2026-02-30');assert.equal(e.calls.length,1);
  e.ctx.commitAttendance.pending.set('saving',{});await e.ctx.changeAttendanceDate('2026-10-19');assert.equal(e.calls.length,1);assert.match(e.messages.at(-1),/저장/);
 });
 test('새로 확인만 전체 조회를 요청하고 다른 월 선택도 같은 동기화 경로를 사용한다',async()=>{
- const e=setup(),work=e.ctx.changeAttendanceDate('2026-09-21',true);assert.deepEqual(e.calls,[{month:'2026-09',full:true}]);e.complete();await work;assert.equal(e.ctx.programAttendanceDate,'2026-09-21');assert.equal(e.ctx.selectedDate,'2026-09-21');
+ const e=setup(),work=e.ctx.changeAttendanceDate('2026-12-01',true);assert.deepEqual(e.calls,[{month:'2026-12',full:true}]);e.complete();await work;assert.equal(e.ctx.programAttendanceDate,'2026-12-01');assert.equal(e.ctx.selectedDate,'2026-12-01');
 });

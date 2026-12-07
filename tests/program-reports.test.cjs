@@ -112,3 +112,15 @@ test('연간 조회는 해당 연도 12개월만 순차 읽고 월별 통합으�
  const ctx=vm.createContext({programReportState:state,adminSession:true,team:{active:true},configPending:false,configSaving:false,ProgramReports:Reports,management:store,records:{},date:'2026-11-26',location:{hash:'#program-reports'},render(){},fetch:async()=>({ok:true,json:async()=>({authenticated:true})}),ensureHolidayYear:async()=>{},loadTeamMonth:async month=>{months.push(month);return true},$:()=>null,Intl,Date});
  vm.runInContext(source.slice(source.indexOf('async function queryProgramReports('),source.indexOf('function exportProgramReport(')),ctx);await ctx.queryProgramReports();assert.equal(months.length,12);assert.equal(months[0],'2026-01');assert.equal(months[11],'2026-12');assert.equal(state.overview,'months');assert.equal(state.result.months.length,12);assert.equal(state.result.to,'2026-12-31');
 });
+
+test('삭제 처리 및 구버전 삭제 표시가 있는 프로그램은 삭제 조회에서만 보인다',()=>{
+ const {store,entry}=fixture();const p=store.data.programs[0];
+ store.remove('programs',p.id);store.data.entries=[entry()];
+ const options={from:'2026-11-23',to:'2026-11-23',today:'2026-11-26'};
+ for(const legacy of [false,true]){
+  if(legacy)delete p.catalogDisposition;
+  for(const scope of ['all','archived'])assert.equal(Reports.buildAll(store,{}, {...options,scope}).rows.length,0);
+  assert.equal(Reports.buildAll(store,{}, {...options,scope:'deleted'}).totals.present,1);
+ }
+ p.catalogDisposition='archived';assert.equal(store.programMatchesScope(p,options.today,'archived'),true);
+});
