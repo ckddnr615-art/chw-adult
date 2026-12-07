@@ -202,8 +202,18 @@ bindManagement=function(page){
 const usabilityDashboard=dashboard;
 dashboard=function(){
  const output=usabilityDashboard().replaceAll('예시 일정','오늘 일정');
- const overlaps=management.list('members').filter(m=>management.conflictsFor(m.id,date).length).length;
- const unassigned=management.schedulesOn(date).filter(s=>s.audienceMode==='individual'&&!management.eligibleMembers(s,date).length).length;
+ const sessions=management.schedulesOn(date),timesByPerson=new Map(),overlapping=new Set();
+ let unassigned=0;
+ for(const session of sessions){
+  const members=management.eligibleMembers(session,date,sessions);
+  if(session.audienceMode==='individual'&&!members.length)unassigned++;
+  for(const member of members){
+   const previous=timesByPerson.get(member.id)||[];
+   if(previous.some(s=>s.start<session.end&&session.start<s.end))overlapping.add(member.id);
+   previous.push(session);timesByPerson.set(member.id,previous);
+  }
+ }
+ const overlaps=overlapping.size;
  const failed=management.data.entries.filter(e=>e.sync==='error').length;
  const tasks=[[overlaps,'시간이 겹치는 참여자','timetable/personal','명'],[unassigned,'참여자 미배정 일정','programs/schedules','건'],[failed,'실적 전송 오류','workspace','건']].filter(x=>x[0]);
  if(!tasks.length)return output;

@@ -12,7 +12,7 @@ test('로그인 화면을 벗어났거나 새로 진입하면 이전 비밀번�
 });
 test('초기 연결 중 로그인 화면이 교체돼도 실패 후 현재 로그인 버튼을 다시 활성화한다',async()=>{
  const form={},oldButton={disabled:false},newButton={disabled:true},error={textContent:''},hint={textContent:''},input={value:'test-only-input'};let currentButton=oldButton;
- const ctx=vm.createContext({page:'login',team:{configured:true,loading:false},teamBoot:Promise.resolve(),$:selector=>selector==='#loginForm'?form:selector==='#loginHint'?hint:selector==='#loginCode'?input:selector==='#loginError'?error:currentButton,fetch:async()=>{currentButton=newButton;return {ok:false,status:401}}});
+ const ctx=vm.createContext({page:'login',date:'2026-12-07',team:{configured:true,loading:false},teamBoot:Promise.resolve(),$:selector=>selector==='#loginForm'?form:selector==='#loginHint'?hint:selector==='#loginCode'?input:selector==='#loginError'?error:currentButton,fetch:async()=>{currentButton=newButton;return {ok:false,status:401}}});
  vm.runInContext(ops.slice(ops.indexOf("  if(page==='login'){"),ops.indexOf("  if(page==='dashboard')")),ctx);
  await form.onsubmit({preventDefault(){},submitter:oldButton});assert.equal(newButton.disabled,false);assert.match(error.textContent,/비밀번호/);
 });

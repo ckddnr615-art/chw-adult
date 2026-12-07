@@ -401,7 +401,15 @@ function sharedRpc(request,origin,channel){
  if(!sharedOriginAllowed_(origin)||!/^[-a-zA-Z0-9]{20,100}$/.test(channel||''))return sharedReply_({error:'허용되지 않은 연결입니다.'},403);
  if(!request||typeof request.path!=='string'||!['GET','POST'].includes(request.method)||JSON.stringify(request).length>1500000)return sharedReply_({error:'요청 형식 또는 크기 오류'},400);
  var path=request.path.split('?')[0],query=request.path.split('?')[1]||'',params={};query.split('&').filter(Boolean).forEach(function(part){var i=part.indexOf('=');params[decodeURIComponent(part.slice(0,i))]=decodeURIComponent(part.slice(i+1))});
- if(path==='/api/integration-login')return sharedLogin_(request.input?.password,channel,request.input?.username);
+ if(path==='/api/integration-login'){
+  var login=sharedLogin_(request.input?.password,channel,request.input?.username);
+  var month=request.input?.dashboardMonth;
+  if(login.status===200&&!request.input.username&&typeof month==='string'&&/^20\d{2}-(0[1-9]|1[012])$/.test(month)){
+   var snapshot=sharedRpc({path:'/api/team/state?month='+month,method:'GET',input:{},token:login.body.token},origin,channel);
+   if(snapshot.status===200&&snapshot.body.initialized&&snapshot.body.config&&snapshot.body.scope!=='today')login.body.dashboard={month:month,state:snapshot.body};
+  }
+  return login;
+ }
  if(path==='/api/integration-logout'){if(request.token)CacheService.getScriptCache().remove('admin:'+sharedHash_(request.token));return sharedReply_({ok:true})}
  var session=sharedSession_(request.token),staffId=session.indexOf('staff:')===0?session.slice(6):'',admin=session==='1'||!!staffId;
  if(path==='/api/holidays'){try{return sharedReply_(sharedHolidays_(params.year))}catch(error){return sharedReply_({ok:false,error:error.message},503)}}

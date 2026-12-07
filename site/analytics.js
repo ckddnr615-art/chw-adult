@@ -100,7 +100,7 @@ function bindDashboardCalendar(){
  });
 }
 
-dashboard=function(){const stats=analysisData(),todayAttendance=periodAttendanceData(date,date),todayPresent=people.filter(m=>records[date+':'+m.id]==='출석').length;
+dashboard=function(){const stats=analysisMember?analysisData():{members:[],days:[],programs:[]},todayAttendance=periodAttendanceData(date,date),todayPresent=people.filter(m=>records[date+':'+m.id]==='출석').length;
 return heading('운영 대시보드','팀 운영 대시보드 · '+prettyDate,'<a class="primary" href="#attendance">오늘 출결 확인 ↗</a><button id="backupDashboard" class="secondary">운영 자료 백업</button>')+dashboardCalendar()+
 '<section class="metrics">'+[['오늘 출석',todayPresent,'명'],['등록 참여자',people.length,'명'],['오늘 프로그램',management.schedulesOn(date).length,'개'],['오늘 참석률',todayAttendance.rate===null?'—':todayAttendance.rate,'%',todayAttendance.present+' / '+todayAttendance.expected+'명']].map(m=>'<div class="metric"><div class="metriclabel">'+m[0]+'</div><strong>'+m[1]+'<small>'+m[2]+'</small></strong>'+(m[3]?'<p class="metric-basis">'+m[3]+'</p>':'')+'</div>').join('')+'</section>'+
 '<div class="grid dashboard-operations-grid"><section class="panel today-program-panel"><div class="panelhead"><h2>오늘의 프로그램</h2><a class="textbutton" href="#timetable/staff">시간표 보기 ↗</a></div>'+dashboardProgramList()+'</section>'+periodAttendanceCard()+'</div>'+

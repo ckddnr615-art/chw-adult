@@ -55,7 +55,11 @@ function applyTeamSnapshot(month,data){
   }
   if(data.programCheckins){kioskProgramCheckins=data.programCheckins;kioskProgramSnapshotRevision=data.revision}
   if(data.config?.calendarEdits)team.calendarEdits=data.config.calendarEdits;
-  if(!data.unchanged){applyingTeam=true;try{if(data.config&&!configPending&&!configSaving){for(const type of CONFIG_TYPES)management.data[type]=data.config[type]||[];management.data.timetableVersion=1;configBaseline=currentConfig();management.upgradeTimetable()}Object.assign(records,data.records);Object.assign(management.data.days,data.days);for(const entry of data.entries||[]){const index=management.data.entries.findIndex(e=>e.id===entry.id);if(index<0)management.data.entries.push(entry);else management.data.entries[index]=entry}if(adminSession||team.authenticated)management.data.audit=(data.audit||[]).slice().sort((a,b)=>a.time.localeCompare(b.time));originalPersist();refreshCollections();lastScheduleJSON=JSON.stringify([management.data.schedules,management.data.scheduleOverrides,management.data.closures,management.data.programs.map(p=>[p.id,p.enabledHistory||[]])])}finally{applyingTeam=false}}
+  if(!data.unchanged){applyingTeam=true;try{if(data.config&&!configPending&&!configSaving){for(const type of CONFIG_TYPES)management.data[type]=data.config[type]||[];management.data.timetableVersion=1;configBaseline=currentConfig();management.upgradeTimetable()}Object.assign(records,data.records);Object.assign(management.data.days,data.days);if(data.entries?.length){
+    const entries=new Map(management.data.entries.map(entry=>[entry.id,entry]));
+    for(const entry of data.entries)entries.set(entry.id,entry);
+    management.data.entries=[...entries.values()];
+   }if(adminSession||team.authenticated)management.data.audit=(data.audit||[]).slice().sort((a,b)=>a.time.localeCompare(b.time));originalPersist();refreshCollections();lastScheduleJSON=JSON.stringify([management.data.schedules,management.data.scheduleOverrides,management.data.closures,management.data.programs.map(p=>[p.id,p.enabledHistory||[]])])}finally{applyingTeam=false}}
   if(!configPending&&!configSaving)monthRevisions.set(month,data.revision);team.active=true;team.initialized=true;team.dataDate=data.date||date;team.lastCheckedAt=Date.now();
   if(!data.unchanged&&data.scope==='today'&&typeof window!=='undefined')window.KioskStartupPreview?.save(data);
   return true;
@@ -377,7 +381,7 @@ bindManagement=function(page){
         if(team.configured){
           const response=await fetch('/api/integration-login',{
             method:'POST',credentials:'same-origin',
-            headers:{'Content-Type':'application/json'},body:JSON.stringify({password})
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({password,dashboardMonth:date.slice(0,7)})
           });
           if(!response.ok){
             if(response.status===401)throw Error('관리자 비밀번호를 확인해 주세요.');
@@ -387,7 +391,10 @@ bindManagement=function(page){
           team.staffId='';
           team.authenticated=true;
           monthRevisions.clear();
-          await loadTeamMonth(date.slice(0,7),true);
+          const {dashboard}=await response.json(),month=date.slice(0,7);
+          if(dashboard?.month!==month||!applyTeamSnapshot(month,dashboard.state))await loadTeamMonth(month,true);
+          else void ensureHolidayYear(month.slice(0,4)).catch(()=>{});
+
         }else if(password!=='demo1234')throw Error('관리자 비밀번호를 확인해 주세요.');
         adminSession=true;
         location.hash='dashboard';

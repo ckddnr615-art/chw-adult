@@ -905,3 +905,27 @@ test('직원이 다음 달 출석을 입력·취소·재입력하면 운영일 �
  e.call('/api/team/maintenance');assert.ok(e.sheets.has('검증 실적'));
  assert.equal(e.call('/api/team/annual-counts',{year:'2026',scope:'all'}).body.totals.present,1);
 });
+
+test('관리자 로그인 성공 시 요청한 월 자료를 한 응답에 보내고 인증 실패와 일반 로그인은 자료를 보내지 않는다',()=>{
+ const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});
+ const expected=e.call('/api/team/state?month=2026-10',{},'GET').body;e.logout();
+ const login=(password,extra)=>e.call('/api/integration-login',{password,...extra});
+ const failed=login('bad',{dashboardMonth:'2026-10'});assert.equal(failed.status,401);assert.equal(failed.body.dashboard,undefined);
+ assert.equal(login('test-password-123',{}).body.dashboard,undefined);
+ const result=login('test-password-123',{dashboardMonth:'2026-10'});assert.equal(result.status,200);
+ assert.equal(result.body.dashboard.month,'2026-10');assert.deepEqual(result.body.dashboard.state,expected);
+});
+test('화요일 그룹활동 참여자를 네 직원에게 개별 배정하면 각 시트에는 담당 인원만 한 번씩 기록한다',()=>{
+ const e=environment(),model=e.model(),day='2026-10-27';e.context.sharedToday_=()=>day;
+ const names=['직원1','직원2','직원3','직원4'],staff=[model.data.staff[0],...names.slice(1).map(name=>model.save('staff','',{name},day))];
+ const ids=staff.map(s=>s.id),members=Array.from({length:8},(_,i)=>model.save('members','',{name:'참여자'+i,communityId:'community-1'},day));
+ model.save('programs','program-1',{name:'그룹활동',facilitatorIds:ids},day);
+ model.save('schedules','schedule-1',{weekdays:[2],validFrom:day,facilitatorIds:ids,audienceMode:'individual',reportAssignmentMode:'participant',reportStaffByWeekday:{}},day);
+ model.assignParticipants('schedule-1',members.map(m=>m.id),day,'individual',Object.fromEntries(members.map((m,i)=>[m.id,ids[i%4]])));
+ e.props.set('SHEET_TAB_MAP','{}');e.login();assert.equal(e.call('/api/team/initialize',{management:model.data,records:{}}).status,200);
+ for(const m of members){
+  const input={memberId:m.id,date:day,scheduleId:'schedule-1',programId:'program-1',requestId:crypto.randomUUID()};
+  assert.equal(e.call('/api/team/checkin',input).status,200);assert.equal(e.call('/api/team/checkin',input).status,200);
+ }
+ staff.forEach((s,i)=>assert.deepEqual(e.sheets.get(s.name+' 실적').rows.slice(1).map(r=>r[0]).sort(),[members[i].name,members[i+4].name].sort()));
+});
