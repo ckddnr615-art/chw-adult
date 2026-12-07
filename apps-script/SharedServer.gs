@@ -35,7 +35,12 @@ function sharedReportsConfigured_(){try{return Object.keys(JSON.parse(sharedProp
 function sharedConfig_(book,manifest){return sharedRead_(book,manifest.config,null)}
 function sharedMonth_(book,manifest,month){return sharedRead_(book,manifest.months[month],{records:{},days:{},entries:[],requests:{},reports:{},reconcile:[],audit:[]})}
 function sharedMonthPending_(month){return !!((month.reconcile||[]).length||Object.keys(month.reports||{}).some(function(id){return month.reports[id].sync!=='synced'}))}
-function sharedSaveMonth_(book,manifest,month,value){var descriptor=sharedWrite_(book,'M_'+month.replace('-','_'),manifest.months[month],value);descriptor.pending=sharedMonthPending_(value);manifest.months[month]=descriptor}
+function sharedSaveMonth_(book,manifest,month,value){var descriptor=sharedWrite_(book,'M_'+month.replace('-','_'),manifest.months[month],value);descriptor.pending=sharedMonthPending_(value);
+ var pending=Object.values(value.reports||{}).filter(function(r){return r.sync!=='synced'});
+ descriptor.queueCount=pending.length;
+ if(pending.length){descriptor.oldestQueued=pending.reduce(function(first,r){return r.queuedAt&&(!first||r.queuedAt<first)?r.queuedAt:first},'');if(pending.some(function(r){return !r.queuedAt}))descriptor.queueTimeUnknown=true}
+ if(value.lastReportSuccess)descriptor.lastReportSuccess=value.lastReportSuccess;
+ manifest.months[month]=descriptor}
 function sharedModel_(config,month){return new ManagementStore(Object.assign({},config,{days:month.days,entries:month.entries,audit:[]}))}
 function sharedConfigOnly_(model){var data={version:1,timetableVersion:1};SHARED_TYPES_.forEach(function(k){data[k]=model.data[k]||[]});return data}
 function sharedMemberFields_(model,member,today){
@@ -103,7 +108,7 @@ function sharedQueueReports_(month,memberId,date){
   if(!report.checked&&!old)return;if(old&&old.signature===signature)return;
   if(Array.isArray(report.reportStaff)&&old&&!Array.isArray(old.entry.reportStaff))report.legacyCleanup=true;
   if(Array.isArray(report.reportStaff)&&old&&Array.isArray(old.entry.reportStaff))old.entry.reportStaff.forEach(function(previous){if(!report.reportStaff.some(function(current){return current.id===previous.id}))report.reportStaff.push({id:previous.id,name:previous.name,checked:false})});
-  month.reports[id]={signature,sync:'pending',error:'',entry:Object.assign({},report,{id,version:old?old.entry.version+1:1})};
+  month.reports[id]={signature,queuedAt:old&&old.sync!=='synced'&&old.queuedAt||new Date().toISOString(),sync:'pending',error:'',entry:Object.assign({},report,{id,version:old?old.entry.version+1:1})};
  });
 }
 function sharedApplyReportSync_(month,reports){
@@ -128,7 +133,7 @@ function sharedFlushMonth_(month,limit,deadline,book){
  for(var report of reports){
   if(count>=limit||deadline&&Date.now()>=deadline)break;
   count++;
-  try{writeProjectedPerformance_(report.entry,props,context);report.sync='synced';report.error=''}catch(error){report.sync='error';report.error=error.message}
+  try{writeProjectedPerformance_(report.entry,props,context);report.sync='synced';month.lastReportSuccess=new Date().toISOString();report.error=''}catch(error){report.sync='error';report.error=error.message}
  }
  performanceSortTabs_(context);sharedApplyReportSync_(month,reports);return count;
 }
@@ -175,12 +180,13 @@ function sharedChangedDates_(changes){
  var today=sharedToday_(),dates=new Set(),ranges=[];
  changes.forEach(function(c){if(c.type==='closures'){[c.before,c.after].filter(Boolean).forEach(function(v){ranges.push([v.date,v.endDate||v.date])})}
   if(c.type==='scheduleOverrides'&&c.after.active!==false&&c.after.recalculateAttendance===true&&c.after.date<=today)dates.add(c.after.date);
- });var match=function(date){return date<=today&&(dates.has(date)||ranges.some(function(r){return r[0]<=date&&date<=r[1]}))};match.active=dates.size>0||ranges.length>0;return match;
+ });var match=function(date){return date<=today&&(dates.has(date)||ranges.some(function(r){return r[0]<=date&&date<=r[1]}))};match.active=dates.size>0||ranges.length>0;
+ match.month=function(key){return key<=today.slice(0,7)&&(Array.from(dates).some(function(d){return d.startsWith(key)&&d<=today})||ranges.some(function(r){return r[0]<=today&&r[0].slice(0,7)<=key&&key<=r[1].slice(0,7)}))};return match;
 }
 function sharedSyncReportTabNames_(book,changes){
  if(!sharedReportsConfigured_())return;
  var props=sharedProps_(),map=JSON.parse(props.getProperty('SHEET_TAB_MAP')||'{}'),registry=JSON.parse(props.getProperty('REPORT_TAB_REGISTRY')||'{}'),planned={};
- var plans=changes.filter(function(c){return c.type==='communities'&&c.after.active!==false&&(!c.before||c.before.name!==c.after.name)}).map(function(c){
+ var plans=changes.filter(function(c){return c.type==='communities'&&c.before&&c.after.active!==false&&c.before.name!==c.after.name&&(map[c.id]||registry[c.id])}).map(function(c){
   var target=String(c.after.name||'').trim()+' 실적 기록';if(!String(c.after.name||'').trim()||target.length>100||/[\[\]:*?\/\\]/.test(target)||target.indexOf('__CH_')===0)throw Error('실적 탭에 사용할 수 없는 소속 이름입니다. 특수문자 [ ] : * ? / \\ 를 빼고 94자 이내로 입력해 주세요.');
   var registered=registry[c.id],sheet=registered?book.getSheets().find(function(s){return s.getSheetId()===registered.sheetId}):map[c.id]?book.getSheetByName(map[c.id]):null;
   if(!sheet){var ledger=book.getSheetByName('__CH_PERFORMANCE_V1'),recorded=ledger&&ledger.getLastRow()>1?ledger.getRange(2,1,ledger.getLastRow()-1,7).getValues().some(function(r){return r[2]===map[c.id]}):false;if(registered||recorded)throw Error('기존 소속 실적 탭을 찾을 수 없습니다. 탭을 복구한 뒤 소속 이름을 바꿔 주세요.');}
@@ -522,6 +528,21 @@ function sharedRpc(request,origin,channel){
    receipt.body.timing=timing;return receipt;
   }
   if(!admin)return sharedReply_({error:'관리자 인증이 필요합니다.'},401);
+  if(path==='/api/team/queue-status'){
+   var count=0,oldest='',last='',unknown=false;
+   Object.keys(manifest.months).forEach(function(key){
+    var m=manifest.months[key],ts=m.oldestQueued||'';
+    if(m.queueCount!==undefined)count+=m.queueCount;
+    else if(m.pending!==false){
+     var waiting=Object.values(sharedMonth_(book,manifest,key).reports||{}).filter(function(r){return r.sync!=='synced'});
+     count+=waiting.length;if(waiting.length)unknown=true;
+    }
+    if(m.queueTimeUnknown||m.queueCount&&!ts)unknown=true;
+    if(ts&&(!oldest||ts<oldest))oldest=ts;
+    if(m.lastReportSuccess>last)last=m.lastReportSuccess;
+   });
+   return sharedReply_({count:count,oldest:oldest,unknown:unknown,last:last});
+  }
   if(path==='/api/team/report-owner-history'&&request.method==='POST')return sharedChangeReportOwner_(book,manifest,config,input,today,actor);
   if(path==='/api/team/program-purge'&&request.method==='POST')return sharedPurgeProgram_(book,manifest,config,input,request.token,today,actor);
   if(path==='/api/team/case-managers'&&request.method==='POST'){
@@ -563,7 +584,7 @@ function sharedRpc(request,origin,channel){
     member=model.save('members',member.id,fields,today);
     var next=JSON.parse(JSON.stringify(config));
     next.members=model.data.members;next.caseAssignments=model.data.caseAssignments;
-    next.configAudit=(next.configAudit||[]).concat(model.data.audit.map(function(item){return Object.assign({},item,{actor:actor})})).slice(-150);
+   next.configAudit=(next.configAudit||[]).concat(model.data.audit.map(function(item){return Object.assign({},item,{actor:actor})})).slice(-150);
     if(JSON.stringify(next).length>950000)throw Error('기초 자료 용량 초과');
     manifest.config=sharedWrite_(book,'CONFIG',manifest.config,next);sharedCommit_(book,manifest);
    }
@@ -608,6 +629,12 @@ function sharedRpc(request,origin,channel){
     if(item.kind!=='cancel'&&(!/^([01]\d|2[0-3]):[0-5]\d$/.test(item.start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(item.end)||item.start>=item.end))return sharedReply_({error:'일정 시작과 종료 시간을 확인해 주세요.'},400);
     if(applied.type==='scheduleOverrides'&&next.scheduleOverrides.some(function(row){return row.active!==false&&row.id!==item.id&&row.scheduleId===item.scheduleId&&row.date===item.date}))return sharedReply_({error:'같은 날짜의 일정 변경이 먼저 저장됐습니다. 최신 시간표에서 해당 날짜를 열어 주세요.'},409);
    }
+    var edits={};
+   appliedChanges.filter(function(change){return change.type==='calendarNotes'}).forEach(function(change){
+    if(!next.calendarEdits)next.calendarEdits={};
+    edits[change.id]={actor:actor,time:new Date().toISOString()};
+    next.calendarEdits[change.id]=edits[change.id];
+   });
    next.configAudit=(next.configAudit||[]).concat(appliedChanges.map(function(change){
     return {id:Utilities.getUuid(),time:new Date().toISOString(),actor:actor,action:change.before?'수정':'등록',type:change.type,entityId:change.id,
      before:change.before?{name:change.before.name||change.before.reason||'',date:change.before.date||'',start:change.before.start||'',end:change.before.end||''}:null,
@@ -615,8 +642,8 @@ function sharedRpc(request,origin,channel){
    })).slice(-150);
    (next.calendarNotes||[]).forEach(ManagementStore.validateCalendarNote);next.closures.forEach(ManagementStore.validateClosure);next.banners.forEach(ManagementStore.validateBanner);if(JSON.stringify(next).length>950000)throw Error('기초 자료 용량 초과');sharedSyncReportTabNames_(book,appliedChanges);manifest.config=sharedWrite_(book,'CONFIG',manifest.config,next);
    var affected=sharedChangedDates_(appliedChanges),remaining=0;
-   if(affected.active)Object.keys(manifest.months).forEach(function(key){var month=sharedMonth_(book,manifest,key),queue=new Set(month.reconcile);Object.keys(month.records).forEach(function(day){if(month.records[day]==='출석'&&affected(day.slice(0,10)))queue.add(day)});month.reconcile=[...queue];remaining+=month.reconcile.length;sharedSaveMonth_(book,manifest,key,month)});
-   sharedCommit_(book,manifest);return sharedReply_({ok:true,reconcile:remaining>0});
+   if(affected.active)Object.keys(manifest.months).filter(affected.month).forEach(function(key){var month=sharedMonth_(book,manifest,key),queue=new Set(month.reconcile);Object.keys(month.records).forEach(function(day){if(month.records[day]==='출석'&&affected(day.slice(0,10)))queue.add(day)});remaining+=queue.size;if(queue.size===month.reconcile.length)return;month.reconcile=[...queue];sharedSaveMonth_(book,manifest,key,month)});
+   sharedCommit_(book,manifest);return sharedReply_({ok:true,reconcile:remaining>0,calendarEdits:edits});
   }
   if(path==='/api/team/maintenance'||path==='/api/team/sync'){
    if((config.purgeJobs||[]).length){sharedAdvanceProgramPurge_(book,manifest,config,config.purgeJobs[0]);config=sharedConfig_(book,manifest)}

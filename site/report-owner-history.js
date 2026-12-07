@@ -17,7 +17,7 @@ function openReportOwnerHistory(id){
   if(!valid(data.from)||!valid(data.to)||data.from>data.to||data.to>date||(Date.parse(data.to)-Date.parse(data.from))/86400000>365){invalidate();status.textContent='오늘까지 최대 366일의 기간을 선택해 주세요.';return}
   preview=null;lock(true);const results=[];
   try{for(const month of reportOwnerMonths(data.from,data.to)){if(!form.isConnected)return;status.textContent=month+' 대상 확인 중…';const result=await teamRequest('report-owner-history',{...data,scheduleId:id,month,preview:true});results.push({month,token:result.token,count:result.count})}
-   preview={data,results};const count=results.reduce((sum,item)=>sum+item.count,0);status.textContent='변경 대상 '+count+'건 · '+management.find('staff',data.staffId).name+' 직원에게 이동';if(!count)preview=null;
+   preview={data,results};const count=results.reduce((sum,item)=>sum+item.count,0);status.textContent=[program?.name,schedule.date||(schedule.weekdays||[]).map(day=>'일월화수목금토'[day]).join('·')+'요일',data.from+' ~ '+data.to].join(' · ')+' · 변경 대상 '+count+'건 · '+management.find('staff',data.staffId).name+' 직원에게 이동';if(!count)preview=null;
   }catch(error){status.textContent=error.message}finally{lock(false)}
  };
  apply.onclick=async()=>{

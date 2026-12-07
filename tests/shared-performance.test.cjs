@@ -43,3 +43,12 @@ test('일시적인 자동 조회 실패가 설정 저장을 막는 오류로 남
  await ctx.refreshSharedInBackground();assert.equal(team.error,'');assert.match(team.refreshError,/지연/);
  fail=false;await ctx.refreshSharedInBackground();assert.equal(team.refreshError,'');assert.equal(statusUpdates,2);
 });
+
+test('다른 직원의 저장보다 오래된 월 조회 응답은 새 응답으로 교체한다',async()=>{
+ const revisions=[4,6],urls=[];
+ const ctx=vm.createContext({team:{authenticated:true},monthRevisions:new Map([['2026-10',2]]),ensureHolidayYear:async()=>{},applyTeamSnapshot:(month,data)=>data.revision<5?null:true,
+  fetch:async url=>{urls.push(url);return {ok:true,json:async()=>({revision:revisions.shift()})}}});
+ vm.runInContext(source.slice(source.indexOf('async function readTeamMonth('),source.indexOf('function applyTeamSnapshot(')),ctx);
+ assert.equal(await ctx.readTeamMonth('2026-10',false),true);
+ assert.deepEqual(urls,['/api/team/state?month=2026-10&since=2','/api/team/state?month=2026-10&since=0']);
+});

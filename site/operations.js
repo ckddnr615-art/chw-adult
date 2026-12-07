@@ -32,14 +32,18 @@ async function loadTeamMonth(month=date.slice(0,7),full=false){
  const entry={full,promise:readTeamMonth(month,full)};pending.set(month,entry);
  try{return await entry.promise}finally{if(pending.get(month)===entry)pending.delete(month)}
 }
-async function readTeamMonth(month,full){
+async function readTeamMonth(month,full,attempt=0){
   const holiday=ensureHolidayYear(month.slice(0,4)).catch(()=>{}),since=full||!team.authenticated&&team.dataDate!==date?0:monthRevisions.get(month)||0;
   const [response]=await Promise.all([fetch(`/api/team/state?month=${month}&since=${since}`,{credentials:'same-origin'}),holiday]);
-  if(!response.ok)throw Error('공유 자료를 읽지 못했습니다.');const data=await response.json();return applyTeamSnapshot(month,data);
+  if(!response.ok)throw Error('공유 자료를 읽지 못했습니다.');const data=await response.json();const applied=applyTeamSnapshot(month,data);
+  if(applied!==null)return applied;
+  if(attempt<2)return readTeamMonth(month,true,attempt+1);
+  throw Error('조회 중 다른 저장이 이어졌습니다. 최신화를 다시 눌러 주세요.');
 }
 function applyTeamSnapshot(month,data){
   if(!data.initialized)return false;
-  if(data.revision<Math.max(latestAttendanceRevision,...monthRevisions.values()))return true;
+  if(team.authenticated&&data.scope==='today')throw Error('관리자 인증이 만료되었습니다. 다시 로그인해 주세요.');
+  if(data.revision<Math.max(latestAttendanceRevision,...monthRevisions.values()))return null;
   if(data.scope==='today'){
    management.data.entries=[];management.data.audit=[];
    for(const key of Object.keys(records))if(!key.startsWith(data.date+':'))delete records[key];
@@ -50,6 +54,7 @@ function applyTeamSnapshot(month,data){
    if(typeof programReportState!=='undefined'&&programReportState.result&&(programReportState.result.kind==='all'&&programReportState.result.rows.some(row=>data.purgedProgramIds.includes(row.id))||data.purgedProgramIds.includes(programReportState.result.programId)))programReportState.result=null;
   }
   if(data.programCheckins){kioskProgramCheckins=data.programCheckins;kioskProgramSnapshotRevision=data.revision}
+  if(data.config?.calendarEdits)team.calendarEdits=data.config.calendarEdits;
   if(!data.unchanged){applyingTeam=true;try{if(data.config&&!configPending&&!configSaving){for(const type of CONFIG_TYPES)management.data[type]=data.config[type]||[];management.data.timetableVersion=1;configBaseline=currentConfig();management.upgradeTimetable()}Object.assign(records,data.records);Object.assign(management.data.days,data.days);for(const entry of data.entries||[]){const index=management.data.entries.findIndex(e=>e.id===entry.id);if(index<0)management.data.entries.push(entry);else management.data.entries[index]=entry}if(adminSession||team.authenticated)management.data.audit=(data.audit||[]).slice().sort((a,b)=>a.time.localeCompare(b.time));originalPersist();refreshCollections();lastScheduleJSON=JSON.stringify([management.data.schedules,management.data.scheduleOverrides,management.data.closures,management.data.programs.map(p=>[p.id,p.enabledHistory||[]])])}finally{applyingTeam=false}}
   if(!configPending&&!configSaving)monthRevisions.set(month,data.revision);team.active=true;team.initialized=true;team.dataDate=data.date||date;team.lastCheckedAt=Date.now();
   if(!data.unchanged&&data.scope==='today'&&typeof window!=='undefined')window.KioskStartupPreview?.save(data);
@@ -100,7 +105,7 @@ async function saveTeamConfig(){
   if(configSaving)return new Promise(resolve=>configSaveWaiters.push(resolve));
   if(!configPending||!team.active||!team.authenticated||team.error)return;
   configSaving=true;team.saving=true;showTeamStatus();
-  try{while(configPending){configPending=false;const snapshot=currentConfig(),changes=configChanges(snapshot);if(changes.length){const result=await teamRequest('config',{changes});configBaseline=snapshot;if(typeof programReportState!=='undefined'&&changes.some(change=>['programs','schedules','enrollments','scheduleOverrides','closures'].includes(change.type)))programReportState.result=null;if(result.reconcile)scheduleSharedMaintenance()}team.error=''}}
+  try{while(configPending){configPending=false;const snapshot=currentConfig(),changes=configChanges(snapshot);if(changes.length){const result=await teamRequest('config',{changes});configBaseline=snapshot;if(result.calendarEdits)Object.assign(team.calendarEdits||={},result.calendarEdits);if(typeof programReportState!=='undefined'&&changes.some(change=>['programs','schedules','enrollments','scheduleOverrides','closures'].includes(change.type)))programReportState.result=null;if(result.reconcile)scheduleSharedMaintenance()}team.error=''}}
   catch(error){team.error=error.message;configConflict=error.conflict?.type?error.conflict:null;configRetryable=!!error.retryable;configPending=true}
   finally{team.saving=false;configSaving=false;for(const resolve of configSaveWaiters.splice(0))resolve();showTeamStatus()}
 }
@@ -140,7 +145,7 @@ persist=function(){
 };
 function applyAttendanceReceipt(memberId,day,value,revision,participation){
   const key=day+':'+memberId;
-  if(revision&&revision<Math.max(attendanceRecordRevisions.get(key)||0,...monthRevisions.values()))return;
+  if(revision&&revision<Math.max(attendanceRecordRevisions.get(key)||0,monthRevisions.get(day.slice(0,7))||0))return;
   if(revision){
     latestAttendanceRevision=Math.max(latestAttendanceRevision,revision);
     attendanceRecordRevisions.set(key,revision);
@@ -161,7 +166,7 @@ async function commitAttendance(memberId,d,value,publicCheckin=false,participati
 function applyStaffAttendanceState(result,memberId,day){
  const state=result.attendanceState,key=day+':'+memberId,revision=result.revision;
  if(!state||state.memberId!==memberId||state.date!==day||!Array.isArray(state.entries)||state.entries.some(e=>e.memberId!==memberId||e.date!==day))return false;
- if(revision<Math.max(attendanceRecordRevisions.get(key)||0,...monthRevisions.values()))return true;
+ if(revision<Math.max(attendanceRecordRevisions.get(key)||0,monthRevisions.get(day.slice(0,7))||0))return true;
  if(state.day)management.data.days[key]=state.day;else delete management.data.days[key];
  management.data.entries=management.data.entries.filter(e=>e.memberId!==memberId||e.date!==day).concat(state.entries);
  if(typeof programReportState!=='undefined')programReportState.result=null;
@@ -182,6 +187,7 @@ async function writeAttendance(memberId,d,value,publicCheckin=false,participatio
         throw error;
       }
       if(n===2||error.status>=400&&error.status<500&&error.status!==409)throw error;
+      if(publicCheckin)globalThis.recordCheckinEvent?.('자동 재시도');
       await new Promise(resolve=>setTimeout(resolve,250*(n+1)+Math.random()*250));
     }}
     attendanceRequests.delete(key);
@@ -342,6 +348,7 @@ async function changeAttendanceDate(day,force=false){
 }
 bindManagement=function(page){
   previousOperationsBind(page);bindClosureManagement();if(page==='appearance')bindBannerSettings();
+  if($('#sheetQueueStatus'))$('#sheetQueueStatus').onclick=event=>showSheetQueue(event.currentTarget);
   if(page==='kiosk')document.querySelectorAll('[data-checkin]').forEach(button=>{button.disabled=true});
   if(page==='operations'){
     const controls=document.querySelectorAll('[data-kiosk-move]');
@@ -428,6 +435,22 @@ function recordAttendanceTiming(label,ms){
   sessionStorage.setItem(key,JSON.stringify(samples));
  }catch{}
 }
+function recordCheckinEvent(label){
+ try{
+  const key='ch-checkin-counts-v1',counts=JSON.parse(sessionStorage.getItem(key)||'{}');
+  counts[label]=(counts[label]||0)+1;sessionStorage.setItem(key,JSON.stringify(counts));
+ }catch{}
+}
+async function showSheetQueue(button){
+ const output=button.parentElement.querySelector('[data-queue-result]');
+ button.disabled=true;output.textContent='확인 중…';
+ try{
+  const info=await teamRequest('queue-status',{});
+  if(!Number.isInteger(info.count))throw Error('시트 전송 상태를 확인하려면 Apps Script를 업데이트해 주세요.');
+  const when=stamp=>new Date(stamp).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});
+  output.textContent=['시트 전송 대기 '+info.count+'건',info.oldest?'가장 오래된 대기 '+when(info.oldest):'',info.unknown?'일부 대기 건의 접수 시각 미기록':'','마지막 전송 성공 '+(info.last?when(info.last):'기록 전')].filter(Boolean).join(' · ');
+ }catch(error){output.textContent=error.message}finally{button.disabled=false}
+}
 function attendanceDiagnostics(){
  let samples={};try{samples=JSON.parse(sessionStorage.getItem('ch-attendance-timing-v1')||'{}')}catch{}
  const rows=Object.entries(samples).map(([label,values])=>{
@@ -435,8 +458,10 @@ function attendanceDiagnostics(){
   const seconds=n=>(n/1000).toFixed(2)+'초';
   return '<li>'+esc(label)+' · '+sorted.length+'회 · 평균 '+seconds(sorted.reduce((a,b)=>a+b,0)/sorted.length)+' · P95 '+seconds(sorted[Math.ceil(sorted.length*.95)-1])+'</li>';
  }).join('');
+ let counts={};try{counts=JSON.parse(sessionStorage.getItem('ch-checkin-counts-v1')||'{}')}catch{}
+ const tally=['시도','저장 성공','저장 실패','자동 재시도','완료 전 닫기'].map(key=>key+' '+(counts[key]||0)+'회').join(' · ');
  const worker=team.reportWorker===true?'직원 시트는 출석 저장 후 자동 전송합니다.':team.reportWorker===false?'자동 전송 트리거를 확인해 주세요. 출석 저장 시 시트 작업도 처리할 수 있습니다.':'시트 자동 전송 상태 확인 전';
- return '<details class="checkin-diagnostics"><summary>속도·시트 전송 상태</summary><p>'+worker+'</p><p>이 탭에서 최근 측정한 항목별 최대 100회입니다.</p>'+(rows?'<ul>'+rows+'</ul>':'<p>아직 측정 자료가 없습니다.</p>')+'</details>';
+ return '<details class="checkin-diagnostics"><summary>속도·시트 전송 상태</summary><p>'+worker+'</p><div><button type="button" class="secondary" id="sheetQueueStatus">시트 전송 대기 확인</button> <span data-queue-result role="status"></span></div><p>'+tally+'</p><p>출석 완료 시간은 완료 화면이 표시된 성공 건 기준입니다. 이 탭에서 최근 측정한 항목별 최대 100회입니다.</p>'+(rows?'<ul>'+rows+'</ul>':'<p>아직 측정 자료가 없습니다.</p>')+'</details>';
 }
 function syncSharedRefreshControl(){
  const header=document.querySelector('.headeractions');if(!header)return;
@@ -444,7 +469,7 @@ function syncSharedRefreshControl(){
  if(!adminSession||document.body.classList.contains('participant-mode')){button?.remove();$('#sharedCheckedTime')?.remove();return}
  if(!button){button=document.createElement('button');button.id='refreshSharedChanges';button.type='button';button.className='secondary';button.onclick=refreshSharedChanges;header.prepend(button)}
  button.disabled=sharedRefreshBusy||team.loading;button.textContent=sharedRefreshBusy?'최신화 중…':'↻ 변경 최신화';const stamp=team.lastCheckedAt?new Date(team.lastCheckedAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}):'확인 전';
- let label=$('#sharedCheckedTime');if(!label){label=document.createElement('small');label.id='sharedCheckedTime';button.after(label)}label.textContent='마지막 확인 '+stamp;
+ let label=$('#sharedCheckedTime');if(!label){label=document.createElement('small');label.id='sharedCheckedTime';button.after(label)}label.textContent='마지막 확인 '+stamp+(configPending||configSaving||sharedRefreshBlocked()?' · 편집 중, 자동 최신화 일시 정지':'');
  button.title='다른 직원이 저장한 최신 일정·출결·운영 정보를 불러옵니다.'+(team.lastCheckedAt?' 마지막 확인 '+new Intl.DateTimeFormat('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Seoul'}).format(new Date(team.lastCheckedAt)):'');
 }
 async function refreshSharedChanges(){
@@ -510,6 +535,7 @@ function sharedScreenCanRefresh(){
  return true;
 }
 async function refreshSharedInBackground(){
+ if(team.active&&!document.hidden&&sharedRefreshBlocked()){syncSharedRefreshControl();return}
  if(refreshSharedInBackground.busy||!team.active||document.hidden||configPending||configSaving||['#appearance','#program-reports'].includes(location.hash)||sharedRefreshBlocked())return;
  refreshSharedInBackground.busy=true;
  const month=location.hash==='#reports'?reportMonth:location.hash==='#attendance'?selectedDate.slice(0,7):date.slice(0,7),before=monthRevisions.get(month),hadRefreshError=!!team.refreshError;

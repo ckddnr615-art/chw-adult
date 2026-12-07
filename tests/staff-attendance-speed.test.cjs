@@ -17,3 +17,10 @@ test('늦게 도착한 이용인 부분 응답은 더 최신인 출결·실적�
  const e=environment();e.ctx.attendanceRecordRevisions.set('2026-11-26:m',4);e.ctx.management.data.entries.push({id:'latest',memberId:'m',date:'2026-11-26'});
  assert.equal(e.ctx.applyStaffAttendanceState({revision:2,attendanceState:{memberId:'m',date:'2026-11-26',day:null,entries:[]}},'m','2026-11-26'),true);assert.equal(e.ctx.management.data.entries.length,2);
 });
+
+test('다른 월의 최신화 뒤에도 현재 날짜의 저장 확인을 반영한다',async()=>{
+ const e=environment();e.ctx.monthRevisions.set('2026-12',5);
+ await e.ctx.writeAttendance('m','2026-11-26','출석',false,'both');
+ assert.equal(e.records['2026-11-26:m'],'출석');
+ assert.equal(e.ctx.management.data.entries.some(row=>row.id==='new'),true);
+});

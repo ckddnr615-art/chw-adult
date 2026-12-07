@@ -867,3 +867,29 @@ test('검증된 공개 초기 자료와 변경 없는 조회는 저장 잠금 �
  assert.equal(e.call('/api/team/state?since='+first.revision,{},'GET').body.unchanged,true);
  assert.equal(e.call('/api/team/checkin',{memberId:'person-1',requestId:crypto.randomUUID()}).status,409);
 });
+
+test('시트 전송 대기 진단은 인증 후 대기 건수와 처리 시각을 보여준다',()=>{
+ const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});
+ e.context.sharedCanDeferReports_=()=>true;
+ const input={memberId:'person-1',date:'2026-10-29',status:'출석',participation:'both',deferReports:true,requestId:crypto.randomUUID()};
+ assert.equal(e.call('/api/team/attendance',input).status,200);
+ const pending=e.call('/api/team/queue-status').body;
+ assert.equal(pending.count,1);assert.ok(Date.parse(pending.oldest));
+ e.call('/api/team/maintenance');const done=e.call('/api/team/queue-status').body;
+ assert.equal(done.count,0);assert.ok(Date.parse(done.last));
+ e.logout();assert.equal(e.call('/api/team/queue-status').status,401);
+});
+test('새 소속 저장 시 실적 탭을 만들지 않고 월간 일정 수정 계정을 서버에서 붙인다',()=>{
+ const e=environment();e.login();e.call('/api/team/initialize',{management:e.model().data,records:{}});
+ const changes=[{type:'communities',id:'room-new',before:null,after:{id:'room-new',name:'새 대기실',active:true}},
+ {type:'calendarNotes',id:'event-1',before:null,after:{id:'event-1',date:'2026-10-29',text:'검증 일정',staffName:'담당자',time:'',active:true}}];
+ const result=e.call('/api/team/config',{changes});assert.equal(result.status,200,JSON.stringify(result.body));
+ assert.equal(e.sheets.has('새 대기실 실적 기록'),false);
+ const meta=result.body.calendarEdits['event-1'];assert.equal(meta.actor,'공용 관리자');assert.ok(Date.parse(meta.time));
+ assert.deepEqual(e.call('/api/team/state?month=2026-10',{},'GET').body.config.calendarEdits['event-1'],meta);
+ e.logout();assert.equal(e.call('/api/team/bootstrap',{},'GET').body.config.calendarEdits,undefined);
+});
+test('휴관일을 이전 달에서 옮기면 두 달만 재집계 대상이 된다',()=>{
+ const e=environment(),match=e.context.sharedChangedDates_([{type:'closures',before:{date:'2026-08-31'},after:{date:'2026-10-01'}}]);
+ assert.deepEqual(['2026-07','2026-08','2026-09','2026-10','2026-11'].filter(match.month),['2026-08','2026-10']);
+});

@@ -10,7 +10,7 @@
  window.googleSessionInfo=()=>({authenticated:!!token,expiresAt});
  function announceSession(){window.dispatchEvent?.(new Event('ch-session-change'))}
  try{token=sessionStorage.getItem(tokenKey)||''}catch{}
- function saveToken(value,expiry=0){token=value||'';expiresAt=token?expiry:0;try{if(token){sessionStorage.setItem(tokenKey,token);sessionStorage.setItem(expiryKey,String(expiresAt))}else{sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(expiryKey)}}catch{}announceSession()}
+ function saveToken(value,expiry=0){token=value||'';expiresAt=token?expiry:0;try{if(token){sessionStorage.setItem(tokenKey,token);sessionStorage.setItem(expiryKey,String(expiresAt))}else{sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(expiryKey);sessionStorage.removeItem('ch-dashboard-staff-v1')}}catch{}announceSession()}
  function allowedGoogleOrigin(origin){try{const u=new URL(origin);return u.protocol==='https:'&&(u.hostname==='script.google.com'||u.hostname==='script.googleusercontent.com'||u.hostname.endsWith('.googleusercontent.com'))}catch{return false}}
  function connect(){
   if(readyPromise)return readyPromise;
@@ -55,5 +55,19 @@
  };
  // Prepare the Google frame while the remaining application scripts are loading.
  void connect().catch(()=>{});
- document.addEventListener('click',event=>{if(event.target.closest?.('#logout')){const current=token;saveToken('');if(current)void rpc('/api/integration-logout','POST',{},current).catch(()=>{})}},true);
+ document.addEventListener('click',event=>{
+  if(!event.target.closest?.('#logout'))return;
+  const current=token;
+  if(!current&&!(typeof team!=='undefined'&&team.initialized&&adminSession))return;
+  event.stopImmediatePropagation();
+  if(typeof configPending!=='undefined'&&(configSaving||team.saving||commitAttendance.pending?.size||configPending&&!team.error)){
+   toast('저장이 끝난 뒤 로그아웃해 주세요. 오류가 있으면 저장 상태를 확인해 주세요.');return;
+  }
+  if(typeof configPending!=='undefined'&&configPending&&team.error&&!window.confirm('저장에 실패한 변경이 있습니다. 이 탭의 변경을 버리고 로그아웃할까요?'))return;
+  const button=event.target.closest('#logout');button.disabled=true;button.textContent='로그아웃 중…';
+  saveToken('');
+  if(typeof team!=='undefined'&&team.initialized){try{localStorage.removeItem('ch-dashboard-demo-v1')}catch{}}
+  const leave=()=>{history.replaceState(null,'','#kiosk');location.reload()};
+  if(current)Promise.race([rpc('/api/integration-logout','POST',{},current).catch(()=>{}),new Promise(resolve=>setTimeout(resolve,2500))]).then(leave);else leave();
+ },true);
 })();

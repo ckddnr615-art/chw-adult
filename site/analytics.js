@@ -32,6 +32,11 @@ function calendarEntries(day){
  return (management.data.calendarNotes||[]).filter(note=>note.active!==false&&(note.date||note.id)===day&&note.text.trim())
   .sort((a,b)=>(a.time||'').localeCompare(b.time||'')||(a.staffName||'').localeCompare(b.staffName||'','ko'));
 }
+function calendarEditMarkup(id){
+ const edit=(typeof team!=='undefined'&&team.calendarEdits?.[id])||(management.data.audit||[]).slice().reverse().find(row=>row.type==='calendarNotes'&&row.entityId===id&&row.actor&&row.time);
+ if(!edit)return '';
+ return '<small>마지막 수정 · '+esc(edit.actor)+' · '+esc(new Date(edit.time).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}))+'</small>';
+}
 function calendarEntryLabel(note){return [note.time,note.staffName].filter(Boolean).join(' · ')}
 function dashboardCalendar(){
  const month=dashboardMonth||date.slice(0,7),chosen=calendarDay.startsWith(month)?calendarDay:date.startsWith(month)?date:month+'-01';
@@ -42,7 +47,7 @@ function dashboardCalendar(){
   cells.push('<button type="button" data-calendar-day="'+day+'" aria-label="'+day+' 일정 '+notes.length+'건" aria-pressed="'+(chosen===day)+'" '+(day===date?'aria-current="date"':'')+'><span>'+n+(day===date?'<small>오늘</small>':'')+'</span>'+'<small class="calendar-entry-count">일정 '+notes.length+'건</small>'+'</button>');
  }
  const notes=calendarEntries(chosen);
- const list=notes.map(note=>'<li><div><strong>'+esc(calendarEntryLabel(note)||'등록된 일정')+'</strong><p>'+esc(note.text)+'</p></div><div class="calendar-entry-actions"><button type="button" class="secondary" data-edit-calendar="'+esc(note.id)+'">수정</button><button type="button" class="secondary danger" data-delete-calendar="'+esc(note.id)+'">삭제</button></div></li>').join('');
+ const list=notes.map(note=>'<li><div><strong>'+esc(calendarEntryLabel(note)||'등록된 일정')+'</strong><p>'+esc(note.text)+'</p>'+calendarEditMarkup(note.id)+'</div><div class="calendar-entry-actions"><button type="button" class="secondary" data-edit-calendar="'+esc(note.id)+'">수정</button><button type="button" class="secondary danger" data-delete-calendar="'+esc(note.id)+'">삭제</button></div></li>').join('');
  return '<section class="panel dashboard-calendar" aria-labelledby="calendarTitle"><div class="panelhead"><div><h2 id="calendarTitle">월간 일정</h2><p class="calendar-today">오늘 · '+esc(prettyDate)+'</p></div><label>조회 월<input type="month" id="dashboardMonth" value="'+month+'"></label></div><div class="calendar-layout"><div><div class="calendar-weekdays" aria-hidden="true">'+[...'일월화수목금토'].map(day=>'<span>'+day+'</span>').join('')+'</div><div class="calendar-days">'+cells.join('')+'</div></div><div class="calendar-day-detail"><h3>'+chosen+' 일정</h3><ul class="calendar-entry-list">'+(list||'<li>등록된 일정이 없습니다.</li>')+'</ul><form id="calendarNoteForm" class="calendar-note-form"><h4 id="calendarFormTitle">일정 등록</h4><label for="calendarStaffName">이름</label><input id="calendarStaffName" maxlength="80" required placeholder="일정 담당자 이름"><label for="calendarTime">시간 (선택)</label><input id="calendarTime" type="time"><label for="calendarNote">일정 내용</label><textarea id="calendarNote" maxlength="1000" required rows="3" placeholder="자신의 일정을 입력해 주세요."></textarea><p id="calendarNoteFeedback" role="status"></p><div class="actions"><button type="submit" class="primary" id="saveCalendarEntry">일정 등록</button><button type="button" class="secondary" id="cancelCalendarEdit" hidden>등록으로 돌아가기</button></div></form></div></div></section>';
 }
 function bindDashboardCalendar(){

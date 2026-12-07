@@ -82,3 +82,7 @@
 
 .kiosk-photo-entry #startRoomSearch {min-height:64px;padding:12px 22px;font-size:21px}
 #sharedCheckedTime {align-self:center;font-variant-numeric:tabular-nums}
+
+.entry-room-symbols {display:inline-flex;gap:2px;align-items:center;vertical-align:middle}
+.entry-room-symbols svg {width:.75em;height:.75em}
+.program-report-grid .report-count {min-width:2.75rem;min-height:2.75rem;text-decoration:underline;color:inherit}

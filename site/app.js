@@ -3,7 +3,13 @@ let groups=['건강커뮤니티','스마트커뮤니티','스포츠커뮤니티'
 const names=['김하늘','이서준','박지우','최도윤','정수빈','강예린','윤지호','한민서','오유진','장시우','임다은','신현우','송서연','권준호','황지민','안채원'];
 let people=names.map((name,i)=>({id:`demo-${i+1}`,name,group:groups[Math.floor(i/4)]}));
 let date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
-let saved={},storageOK=true;try{saved=JSON.parse(localStorage.getItem('ch-dashboard-demo-v1')||'{}')}catch{storageOK=false}
+const dashboardCacheKey='ch-dashboard-demo-v1',staffCacheKey='ch-dashboard-staff-v1';
+let saved={},storageOK=true;
+try{
+ const session=window.googleSessionInfo?.(),staffCopy=session?.authenticated&&session.expiresAt>Date.now()?sessionStorage.getItem(staffCacheKey):null;
+ if(!staffCopy&&!session?.authenticated)sessionStorage.removeItem(staffCacheKey);
+ saved=JSON.parse(staffCopy||localStorage.getItem(dashboardCacheKey)||'{}');
+}catch{storageOK=false}
 let records=saved.records||{},tasks=saved.tasks||{};
 let adminSession=false;
 let participantGroup='';
@@ -22,7 +28,13 @@ const AFFILIATION_SHAPES=[["circle","원","<circle cx=\"12\" cy=\"12\" r=\"9\"/>
 function groupIcon(i,shape){const item=shape===undefined?AFFILIATION_SHAPES[i%4]:AFFILIATION_SHAPES.find(s=>s[0]===shape);return item?'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'+item[2]+'</svg>':''}
 let selectedGroup='전체 커뮤니티',query='',filter='전체 상태',selectedDate=date,attendanceStaffFilter='';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function persist(){try{management.captureDays(records);localStorage.setItem('ch-dashboard-demo-v1',JSON.stringify({records,tasks,management:management.data}));return true}catch{toast('브라우저 저장 공간에 접근할 수 없습니다. 변경이 저장되지 않았습니다.');return false}}
+function persist(){try{management.captureDays(records);if(window.GOOGLE_SHARED_CONFIG&&typeof team!=='undefined'&&team.initialized){
+   if(team.authenticated&&window.googleSessionInfo?.().authenticated){
+    sessionStorage.setItem(staffCacheKey,JSON.stringify({records,tasks,management:management.data}));
+   }
+   localStorage.removeItem(dashboardCacheKey);
+  }else localStorage.setItem(dashboardCacheKey,JSON.stringify({records,tasks,management:management.data}));
+  return true}catch{toast('브라우저 저장 공간에 접근할 수 없습니다. 변경이 저장되지 않았습니다.');return false}}
 function status(p,d=date){return records[`${d}:${p.id}`]||''}
 function count(g,s='출석'){return people.filter(p=>(!g||p.group===g)&&(s==='출석'?['출석','지각','조퇴'].includes(status(p)):status(p)===s)).length}
 function toast(t){$('#toast').textContent=t;$('#toast').classList.add('visible');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3500)}

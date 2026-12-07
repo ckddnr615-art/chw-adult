@@ -254,7 +254,7 @@ reports=function(){
   const staff=caseRegisterGroups(management,records,reportMonth,date);
   const options='<option value="">전체 담당자</option>'+opts(staff,reportStaff,s=>s.name+(s.archived?' (삭제한 직원)':''));
   return heading('월별 출석부','출석 / · 결석 O · 주말과 휴무일 휴. 지난 운영일과 오늘의 미입력은 결석으로 표시합니다.')+
-    '<section class="panel"><div class="filters"><label>조회 월<input id="reportMonth" type="month" value="'+esc(reportMonth)+'" required></label><label>사례관리 담당자<select id="reportStaff">'+options+'</select></label><button class="secondary" data-print-document>인쇄 / PDF 저장</button><button id="exportRegister" class="secondary">↓ 월별 CSV 다운로드</button></div><p class="notice">담당자가 바뀐 날부터 새 담당자 출석부에 표시됩니다. 신규 등록자의 등록 월도 월초부터 주말·휴무일을 표시하며, 등록 전 평일은 빈칸으로 둡니다. 날짜 칸을 눌러 출결을 수정할 수 있습니다.</p><div class="register-view-tools"><label>화면 보기<select id="registerView"><option value="month" '+(registerView==='month'?'selected':'')+'>월 전체</option><option value="week" '+(registerView==='week'?'selected':'')+'>주간 보기</option><option value="day" '+(registerView==='day'?'selected':'')+'>하루 보기</option></select></label><label>기준 날짜<input type="date" id="registerFocusDate" min="'+reportMonth+'-01" max="'+registerDates(reportMonth).slice(-1)[0]+'" value="'+(registerFocusDate.startsWith(reportMonth+'-')?registerFocusDate:reportMonth+'-01')+'"></label><p>화면은 일·주·월로 바꿔 볼 수 있습니다. 인쇄와 CSV는 월 전체입니다.</p></div><div id="monthTable" class="tablewrap">'+monthTable(reportMonth)+'</div></section>';
+    '<section class="panel"><div class="filters"><label>조회 월<input id="reportMonth" type="month" value="'+esc(reportMonth)+'" required></label><label>사례관리 담당자<select id="reportStaff">'+options+'</select></label><button class="secondary" data-print-document title="인쇄 설정 · A4 가로, 배율 100%, 머리글·바닥글 끄기">인쇄 / PDF 저장</button><button id="exportRegister" class="secondary">↓ 월별 CSV 다운로드</button></div><p class="notice">담당자가 바뀐 날부터 새 담당자 출석부에 표시됩니다. 신규 등록자의 등록 월도 월초부터 주말·휴무일을 표시하며, 등록 전 평일은 빈칸으로 둡니다. 날짜 칸을 눌러 출결을 수정할 수 있습니다.</p><div class="register-view-tools"><label>화면 보기<select id="registerView"><option value="month" '+(registerView==='month'?'selected':'')+'>월 전체</option><option value="week" '+(registerView==='week'?'selected':'')+'>주간 보기</option><option value="day" '+(registerView==='day'?'selected':'')+'>하루 보기</option></select></label><label>기준 날짜<input type="date" id="registerFocusDate" min="'+reportMonth+'-01" max="'+registerDates(reportMonth).slice(-1)[0]+'" value="'+(registerFocusDate.startsWith(reportMonth+'-')?registerFocusDate:reportMonth+'-01')+'"></label><p>화면은 일·주·월로 바꿔 볼 수 있습니다. 인쇄와 CSV는 월 전체입니다.</p></div><div id="monthTable" class="tablewrap">'+monthTable(reportMonth)+'</div></section>';
 };
 function editDay(key){const d=key.slice(0,10),id=key.slice(11),member=management.find('members',id);if(d>date){toast('미래 날짜에는 출결을 기록할 수 없습니다.');return}modal(`<h2>${esc(member.name)} · ${d}</h2><form id="dayForm" class="entityform"><label>출결 상태<select name="status">${['','출석','결석','지각','조퇴'].map(s=>`<option value="${s}" ${records[key]===s?'selected':''}>${s||'미입력 (기록 삭제)'}</option>`).join('')}</select></label><button type="submit" class="primary">저장</button></form>`);$('#dayForm').onsubmit=e=>{e.preventDefault();const value=new FormData(e.target).get('status');if(transaction(()=>{management.audit(value?'출결 수정':'출결 삭제','days',key,records[key]||'',value);records[key]=value})){$('#dialog').close();render();toast('출결을 저장했습니다.')}}}
 
@@ -393,15 +393,28 @@ function paintProgramPurgeJob(job){
 function showOperatingCatalog(){
  programCatalogScope='current';programCatalogPageIndex=0;programAreaFilter='';programStaffFilter='';programStatusFilter='';
 }
-function returnProgramToCatalog(id){
+function returnProgramToCatalog(id,restoredName){
+ const item=management.find('programs',id);
+ if(!item)return;
+ const name=(restoredName??item.name).trim();
+ const existing=management.list('programs').find(p=>p.id!==id&&p.areaId===item.areaId&&p.name===name);
+ if(existing){
+  const times=management.list('schedules').filter(s=>s.programId===existing.id).map(s=>(s.date||(s.weekdays||[]).map(d=>'일월화수목금토'[d]).join('·'))+' '+s.start+'~'+s.end).join(', ');
+  modal('<h2>복구할 프로그램 이름</h2><p>같은 영역에서 '+esc(existing.name)+' 이름을 사용하고 있습니다.'+(times?' 운영 일정 · '+esc(times):'')+'</p><form id="restoreNameForm" class="entityform"><label>복구할 이름<input name="restoreName" required maxlength="80" value="'+esc(name)+'"></label><p role="alert"></p><button class="primary">이 이름으로 계속</button></form>');
+  $('#restoreNameForm').onsubmit=e=>{
+   e.preventDefault();const next=e.currentTarget.elements.restoreName.value.trim();
+   if(!next||management.list('programs').some(p=>p.id!==id&&p.areaId===item.areaId&&p.name===next)){e.currentTarget.querySelector('[role=alert]').textContent='같은 영역에서 구분할 이름을 입력해 주세요.';return}
+   $('#dialog').close();returnProgramToCatalog(id,next);
+  };return;
+ }
  const schedules=management.list('schedules').filter(s=>s.programId===id&&(!s.validFrom||!s.validTo||s.validFrom<=s.validTo));
  if(schedules.length&&schedules.every(s=>(s.date||s.validTo)&&(s.date||s.validTo)<date)){
-  openProgramRegistration(id,'new',{restore:true});return;
+  openProgramRegistration(id,'new',{restore:true,name});return;
  }
  if(transaction(()=>{
   const program=management.find('programs',id),before={...program};
   program.active=true;
-  management.save('programs',id,{selectionHidden:false,deletedAt:''},date);
+  management.save('programs',id,{name,selectionHidden:false,deletedAt:''},date);
   if(!management.programEnabled(id,date))management.setProgramEnabled(id,true,date);
   management.audit('운영 목록 복구','programs',id,before,management.find('programs',id));
  })){showOperatingCatalog();render();toast('운영 목록으로 복구했습니다.')}
