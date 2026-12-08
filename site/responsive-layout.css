@@ -111,3 +111,18 @@
 }
 
 .attendance-main-column {min-width:0;display:grid;gap:1rem}
+
+/* Staff landing page, including the monthly calendar and today's assignments. */
+@media screen {
+ #main:has(.dashboard-calendar) {font-size:18px;line-height:1.6}
+ #main:has(.dashboard-calendar) h1 {font-size:clamp(30px,3vw,40px)}
+ #main:has(.dashboard-calendar) h2 {font-size:clamp(24px,2.2vw,30px)}
+ #main:has(.dashboard-calendar) :is(h3,h4) {font-size:21px}
+ #main:has(.dashboard-calendar) :is(p,label,input,select,textarea,button,.actions a,td,th,li,.today-program-staff,.today-program-location,.today-program-time) {font-size:18px;line-height:1.55}
+ #main:has(.dashboard-calendar) :is(small,.notice,.muted,.calendar-entry-count) {font-size:16px;line-height:1.5}
+ #main:has(.dashboard-calendar) .calendar-days button {padding-inline:4px}
+ #main:has(.dashboard-calendar) .calendar-days button > span {font-size:21px}
+ @media(max-width:600px) {
+  #main:has(.dashboard-calendar) .calendar-days button small {font-size:14px;white-space:normal}
+ }
+}
