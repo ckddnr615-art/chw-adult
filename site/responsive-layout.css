@@ -88,3 +88,26 @@
 .staff-desk .staff-desk-table thead th:first-child {width:19%}
 .staff-desk .staff-desk-table thead th:last-child {width:44%}
 .headeractions #sharedCheckedTime {order:-1;display:inline-flex;align-items:center;padding:.5em .8em;border:1px solid #cbd6e5;border-radius:8px;background:#f2f6fb;color:#25456e;font:inherit;font-size:1rem;font-weight:600;line-height:1.35;white-space:normal}
+
+.attendance-top-layout {display:grid;grid-template-columns:minmax(0, 2fr) minmax(16rem, 1fr);gap:1rem;align-items:start}
+.attendance-top-layout > * {min-width:0}
+.attendance-notices {position:sticky;top:5rem}
+.attendance-notices ul {list-style:none;padding:0;margin:0;max-height:60vh;overflow:auto}
+.attendance-notices li {padding:.75rem 0;border-top:1px solid #d9e2ef}
+.attendance-notices li p {white-space:pre-wrap;overflow-wrap:anywhere}
+.attendance-notices li strong {margin-right:1rem}
+.participant-mode .kiosk-flow .kiosk-program-card strong,
+.participant-mode .kiosk-flow .kiosk-photo-entry button {font-size:clamp(1.3rem,2vw,1.55rem);line-height:1.45}
+.participant-mode .kiosk-flow .kiosk-program-card small,
+.participant-mode .kiosk-flow .kiosk-program-count,
+.participant-mode .kiosk-flow .kiosk-room-count,
+.participant-mode .kiosk-flow .kiosk-waiting-room-help,
+.participant-mode .kiosk-flow .kiosk-period-controls button,
+.participant-mode .kiosk-flow .bottomhelp button {font-size:clamp(1.12rem,1.7vw,1.3rem);line-height:1.5}
+.participant-mode .kiosk-flow .kiosk-room-label {flex-wrap:wrap}
+@media(max-width:850px){
+ .attendance-top-layout {grid-template-columns:minmax(0,1fr)}
+ .attendance-notices {position:static;grid-row:1}
+}
+
+.attendance-main-column {min-width:0;display:grid;gap:1rem}

@@ -252,7 +252,16 @@ function scheduleEditDate(schedule,today){
  return today;
 }
 function programStaffQuickEditor(schedule){
- if(schedule.reportAssignmentMode==='participant')return `<div class="program-staff-quick"><strong>참여자별 담당 분배</strong><p class="formhint">각 담당 직원에게 맡은 이용인의 실적만 기록합니다.</p><button class="secondary" data-assign="${esc(schedule.id)}">참여자별 담당 설정</button><details class="simple-advanced"><summary>기존 기록 변경</summary><button type="button" class="secondary" data-owner-history="${esc(schedule.id)}">기존 실적 담당자 변경</button></details></div>`;
+ if(schedule.reportAssignmentMode==='participant'){
+ const start=scheduleEditDate(schedule,date);
+ const weekday=new Date(start+'T12:00:00Z').getUTCDay();
+ const labels=(schedule.date?[weekday]:schedule.weekdays).map(day=>{
+  let when=ManagementStore.addDays(start,(day-weekday+7)%7);
+  if(schedule.validTo&&when>schedule.validTo)when=ManagementStore.addDays(when,-7);
+  return '일월화수목금토'[day]+'요일 담당 · '+scheduledStaffLabel(schedule,when);
+ });
+ return `<div class="program-staff-quick"><strong>${labels.map(esc).join('<br>')}</strong><p class="formhint">각 담당 직원에게 맡은 이용인의 실적만 기록합니다.</p><button class="secondary" data-assign="${esc(schedule.id)}">참여자별 담당 설정</button><details class="simple-advanced"><summary>기존 기록 변경</summary><button type="button" class="secondary" data-owner-history="${esc(schedule.id)}">기존 실적 담당자 변경</button></details></div>`;
+ }
  const draft=programStaffDrafts.get(schedule.id),program=management.find('programs',schedule.programId),ids=schedule.facilitatorIds||program?.facilitatorIds||[];
  const days=schedule.date?[new Date(schedule.date+'T12:00:00Z').getUTCDay()]:schedule.weekdays;
  return `<details class="program-staff-quick compact-owner" ${draft?'open':''} data-quick-schedule="${esc(schedule.id)}"><summary>담당 · ${esc([...new Set(days.map(day=>management.find('staff',schedule.reportStaffByWeekday?.[day]||schedule.reportStaffId||(ids.length===1?ids[0]:''))?.name||'미지정'))].join(' · '))} 변경</summary>${days.map(day=>{

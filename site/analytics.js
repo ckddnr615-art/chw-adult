@@ -29,7 +29,7 @@ function dashboardProgramList(){
 
 let dashboardMonth='',calendarDay='';
 function calendarEntries(day){
- return (management.data.calendarNotes||[]).filter(note=>note.active!==false&&(note.date||note.id)===day&&note.text.trim())
+ return (management.data.calendarNotes||[]).filter(note=>note.kind!=='attendanceNotice'&&note.active!==false&&(note.date||note.id)===day&&note.text.trim())
   .sort((a,b)=>(a.time||'').localeCompare(b.time||'')||(a.staffName||'').localeCompare(b.staffName||'','ko'));
 }
 function calendarEditMarkup(id){
@@ -69,16 +69,8 @@ function bindDashboardCalendar(){
   $('#calendarFormTitle').textContent='일정 수정';$('#saveCalendarEntry').textContent='수정 저장';$('#cancelCalendarEdit').hidden=false;$('#calendarNoteFeedback').textContent='';$('#calendarNote').focus({preventScroll:true});
  });
  async function save(after,before){
-  await requireSharedWriteAccess();
-  if(!team.calendarEntries)throw Error('개별 일정 등록을 위해 Apps Script 서버를 새 버전으로 배포해 주세요.');
-  const rows=management.data.calendarNotes||(management.data.calendarNotes=[]),index=rows.findIndex(note=>note.id===after.id);
-  if(JSON.stringify(index>=0?rows[index]:null)!==JSON.stringify(before))throw Error('다른 직원이 이 일정을 수정했습니다. 최신 일정을 확인해 주세요.');
-  ManagementStore.validateCalendarNote(after);
-  if(index<0)rows.push(after);else rows[index]=after;
-  if(!persist())throw Error('일정을 저장할 준비를 하지 못했습니다.');
-  await saveTeamConfig();
-  if(team.error)throw Error(team.error);
-  render();toast(after.active===false?'일정을 삭제했습니다.':'일정을 저장했습니다.');
+  await saveSharedCalendarItem(after,before);
+  toast(after.active===false?'일정을 삭제했습니다.':'일정을 저장했습니다.');
  }
  form.onsubmit=async event=>{
   event.preventDefault();
@@ -117,3 +109,50 @@ bindManagement=function(page){analysisBind(page);if(page!=='dashboard')return;bi
  $('#exportAnalysis').onclick=()=>csv([['이름','소속','사례관리 담당','대상일','출석','결석','참석률'],...analysisData().members.map(r=>[r.name,r.group,r.caseManager,r.expected,r.present,r.absent,rateLabel(r)])],'개인참석률_'+analysisFrom+'_'+analysisTo+'.csv');
 };
 render();
+
+async function saveSharedCalendarItem(after,before){
+  await requireSharedWriteAccess();
+  if(!team.calendarEntries)throw Error('개별 일정 등록을 위해 Apps Script 서버를 새 버전으로 배포해 주세요.');
+  const rows=management.data.calendarNotes||(management.data.calendarNotes=[]),index=rows.findIndex(note=>note.id===after.id);
+  if(JSON.stringify(index>=0?rows[index]:null)!==JSON.stringify(before))throw Error('다른 직원이 이 일정을 수정했습니다. 최신 일정을 확인해 주세요.');
+  ManagementStore.validateCalendarNote(after);
+  if(index<0)rows.push(after);else rows[index]=after;
+  if(!persist())throw Error('일정을 저장할 준비를 하지 못했습니다.');
+  await saveTeamConfig();
+  if(team.error)throw Error(team.error);
+  render();
+ }
+
+function attendanceSheetLink(){
+ const id=team.authenticated&&team.attendanceSheetId;
+ if(!id||!/^[-A-Za-z0-9_]+$/.test(id))return '<button class="secondary" disabled title="공유 서버에서 시트 주소를 확인해야 합니다">연결 시트 확인 필요</button>';
+ return '<a class="secondary" href="https://docs.google.com/spreadsheets/d/'+id+'/edit" target="_blank" rel="noopener noreferrer">연결된 구글 시트 열기 ↗</a>';
+}
+function attendanceNoticeBoard(){
+ const notices=(management.data.calendarNotes||[]).filter(row=>row.kind==='attendanceNotice'&&row.active!==false)
+  .sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999')||b.date.localeCompare(a.date));
+ const items=notices.map(note=>`<li><p>${esc(note.text)}</p>${note.deadline?`<strong>기한 · ${esc(note.deadline)}</strong>`:''}<button type="button" class="secondary" data-edit-notice="${esc(note.id)}">수정</button></li>`);
+ return `<aside class="panel attendance-notices"><div class="panelhead"><h2>직원 공지사항</h2><button type="button" class="secondary" id="addAttendanceNotice">공지 작성</button></div>${items.length?'<ul>'+items.join('')+'</ul>':'<p>등록된 공지가 없습니다.</p>'}</aside>`;
+}
+function bindAttendanceNotices(){
+ $('#addAttendanceNotice').onclick=()=>openAttendanceNotice(null);
+ document.querySelectorAll('[data-edit-notice]').forEach(button=>button.onclick=()=>{
+  const note=management.data.calendarNotes.find(row=>row.id===button.dataset.editNotice);
+  if(note)openAttendanceNotice({...note});
+ });
+}
+function openAttendanceNotice(before){
+ modal(`<h2>${before?'공지 수정':'공지 작성'}</h2><form id="attendanceNoticeForm" class="entityform"><label>공지 내용<textarea name="message" required maxlength="1000" rows="4">${esc(before?.text||'')}</textarea></label><label>업무 기한 (선택)<input type="date" name="deadline" value="${esc(before?.deadline||'')}"></label><p role="status"></p><button class="primary" type="submit">공지 저장</button>${before?'<button class="secondary" type="submit" value="complete" formnovalidate>완료하고 게시 종료</button>':''}</form>`);
+ const form=$('#attendanceNoticeForm');
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const complete=event.submitter?.value==='complete';
+  const next=complete?{...before,active:false}:{...before,id:before?.id||crypto.randomUUID(),date:before?.date||date,kind:'attendanceNotice',text:form.elements.message.value.trim(),deadline:form.elements.deadline.value,active:true};
+  if(!next.text){form.querySelector('[role=status]').textContent='공지 내용을 입력해 주세요.';return}
+  const buttons=form.querySelectorAll('button');
+  buttons.forEach(button=>button.disabled=true);
+  try{await saveSharedCalendarItem(next,before);$('#dialog').close();toast(complete?'공지 게시를 종료했습니다.':'공지를 저장했습니다.')}
+  catch(error){form.querySelector('[role=status]').textContent=error.message}
+  finally{buttons.forEach(button=>button.disabled=false)}
+ };
+}
