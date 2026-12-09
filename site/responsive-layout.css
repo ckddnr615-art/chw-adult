@@ -139,5 +139,9 @@
 }
 .dashboard-notice-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,30%);gap:16px;align-items:start}
 .dashboard-notice-layout > section {min-width:0;margin-top:0}
-.dashboard-notice-layout .attendance-notices textarea {width:100%}
+.attendance-notices .panelhead {flex-wrap:wrap;gap:.5rem}
+.attendance-notices .panelhead button {white-space:nowrap}
+.attendance-notices li p {margin:0 0 .35rem}
+.attendance-notices li button {float:right}
+.attendance-notices li {display:flow-root}
 @media (max-width:1150px){.dashboard-notice-layout {grid-template-columns:minmax(0,1fr)}}

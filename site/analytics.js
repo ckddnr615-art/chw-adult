@@ -132,10 +132,10 @@ function attendanceNoticeBoard(){
  const notices=(management.data.calendarNotes||[]).filter(row=>row.kind==='attendanceNotice'&&row.active!==false)
   .sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999')||b.date.localeCompare(a.date));
  const items=notices.map(note=>`<li><p>${esc(note.text)}</p>${note.deadline?`<strong>기한 · ${esc(note.deadline)}</strong>`:''}<button type="button" class="secondary" data-edit-notice="${esc(note.id)}">수정</button></li>`);
- return `<section class="panel attendance-notices"><div class="panelhead"><h2>직원 공지사항</h2></div>${items.length?'<ul>'+items.join('')+'</ul>':'<p>등록된 공지가 없습니다.</p>'}${noticeFormMarkup(null)}</section>`;
+ return `<section class="panel attendance-notices"><div class="panelhead"><h2>직원 공지사항</h2><button type="button" class="secondary" id="addAttendanceNotice">공지 작성</button></div>${items.length?'<ul>'+items.join('')+'</ul>':'<p>등록된 공지가 없습니다.</p>'}</section>`;
 }
 function bindAttendanceNotices(){
- bindNoticeForm(document.querySelector('.attendance-notices form'),null);
+ $('#addAttendanceNotice').onclick=()=>openAttendanceNotice(null);
  document.querySelectorAll('[data-edit-notice]').forEach(button=>button.onclick=()=>{
   const note=management.data.calendarNotes.find(row=>row.id===button.dataset.editNotice);
   if(note)openAttendanceNotice({...note});
@@ -145,7 +145,7 @@ function noticeFormMarkup(before){
  return `<form class="entityform"><label>공지 내용<textarea name="message" required maxlength="1000" rows="4">${esc(before?.text||'')}</textarea></label><label>업무 기한 (선택)<input type="date" name="deadline" value="${esc(before?.deadline||'')}"></label><p role="status"></p><button class="primary" type="submit">공지 저장</button>${before?'<button class="secondary" type="submit" value="complete" formnovalidate>완료하고 게시 종료</button>':''}</form>`;
 }
 function openAttendanceNotice(before){
- modal('<h2>공지 수정</h2>'+noticeFormMarkup(before));
+ modal('<h2>'+(before?'공지 수정':'공지 작성')+'</h2>'+noticeFormMarkup(before));
  bindNoticeForm(document.querySelector('#dialog form'),before);
 }
 function bindNoticeForm(form,before){
@@ -156,7 +156,7 @@ function bindNoticeForm(form,before){
   if(!next.text){form.querySelector('[role=status]').textContent='공지 내용을 입력해 주세요.';return}
   const buttons=form.querySelectorAll('button');
   buttons.forEach(button=>button.disabled=true);
-  try{await saveSharedCalendarItem(next,before);if(before)$('#dialog').close();toast(complete?'공지 게시를 종료했습니다.':'공지를 저장했습니다.')}
+  try{await saveSharedCalendarItem(next,before);$('#dialog').close();toast(complete?'공지 게시를 종료했습니다.':'공지를 저장했습니다.')}
   catch(error){form.querySelector('[role=status]').textContent=error.message}
   finally{buttons.forEach(button=>button.disabled=false)}
  };
