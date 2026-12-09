@@ -47,11 +47,18 @@ function replaceKioskDialog(content){
  if($('#dialog').open)$('#dialogcontent').innerHTML=content;
  else modal(content);
  $('#closeDialog').textContent='닫기';
+ $('#dialog').scrollTop=0;$('#dialogcontent').scrollTop=0;
+}
+function kioskPhotoCheckinLabel(member,schedule){
+ if(status(member)!=='출석')return '';
+ if(!schedule)return '✓ 출석 기록 있음';
+ return (kioskProgramCheckins[kioskProgramKey(schedule)]||[]).includes(member.id)?'✓ 출석 완료':'';
 }
 function showKioskPhotoPicker(schedule,page=0,communityId=''){
  const members=(schedule?publicProgramRoster(schedule).members:management.list('members').filter(member=>!communityId||management.memberGroupAt(member,date)===communityId)).slice().sort((a,b)=>a.name.localeCompare(b.name,'ko'));
- const pageSize=12,start=page*pageSize;
- replaceKioskDialog(`<h2 id="kioskPhotoTitle" tabindex="-1">내 사진을 눌러 주세요</h2>${schedule?'<p>'+esc(schedule.program.name)+'</p>':communityId?'<p>'+esc(management.communityName(communityId))+'</p>':''}<div class="kiosk-photo-grid">${members.slice(start,start+pageSize).map(member=>`<div class="kiosk-photo-option"><button type="button" class="personcard" data-kiosk-person="${esc(member.id)}">${photoMarkup(member)}<b>${esc(member.name)}</b></button><button type="button" class="secondary" aria-label="${esc(member.name)} 이름 듣기" data-kiosk-read="${esc(member.name)}">🔊</button></div>`).join('')||'<p>오늘 등록된 참여자가 없어요.</p>'}</div>${members.length>pageSize?`<div class="kiosk-photo-pages"><button type="button" class="secondary" id="previousPhotos" ${page===0?'disabled':''}>← 이전 사진</button><button type="button" class="secondary" id="nextPhotos" ${start+pageSize>=members.length?'disabled':''}>다음 사진 →</button></div>`:''}`);
+ const continuous=!!communityId&&!schedule;
+ const pageSize=continuous?Math.max(1,members.length):matchMedia('(max-width:620px)').matches?8:12,start=continuous?0:page*pageSize;
+ replaceKioskDialog(`<h2 id="kioskPhotoTitle" tabindex="-1">내 사진을 눌러 주세요</h2>${schedule?'<p>'+esc(schedule.program.name)+'</p>':communityId?'<p>'+esc(management.communityName(communityId))+'</p>':''}<div class="kiosk-photo-grid">${members.slice(start,start+pageSize).map(member=>`<div class="kiosk-photo-option"><button type="button" class="personcard ${kioskPhotoCheckinLabel(member,schedule)?'has-checkin':''}" data-kiosk-person="${esc(member.id)}">${photoMarkup(member)}<b>${esc(member.name)}</b>${kioskPhotoCheckinLabel(member,schedule)?`<span class="kiosk-photo-completed">${kioskPhotoCheckinLabel(member,schedule)}</span>`:''}</button><button type="button" class="secondary" aria-label="${esc(member.name)} 이름 듣기" data-kiosk-read="${esc(member.name)}">🔊</button></div>`).join('')||'<p>오늘 등록된 참여자가 없어요.</p>'}</div>${members.length>pageSize?`<div class="kiosk-photo-pages"><button type="button" class="secondary" id="previousPhotos" ${page===0?'disabled':''}>← 이전 사진</button><button type="button" class="secondary" id="nextPhotos" ${start+pageSize>=members.length?'disabled':''}>다음 사진 →</button></div>`:''}`);
  $('#kioskPhotoTitle').focus();
  $('#dialogcontent').querySelectorAll('[data-kiosk-person]').forEach(button=>button.onclick=()=>openPublicCheckin(button.dataset.kioskPerson,schedule,communityId));
  $('#dialogcontent').querySelectorAll('[data-kiosk-read]').forEach(button=>button.onclick=()=>say(button.dataset.kioskRead,true));
@@ -87,22 +94,25 @@ function openPublicCheckin(id,requestedSchedule,communityId=''){
  if(!confirm)return;
  confirm.onclick=async()=>{
   if(status(member)==='결석'){showAbsenceNotice();return}
-  replaceKioskDialog('<span class="saving-spinner" aria-hidden="true"></span><h2>출석을 기록하고 있어요</h2>');
+  const tappedAt=Date.now();globalThis.recordCheckinEvent?.('시도');
+  replaceKioskDialog('<div role="status" aria-live="polite"><span class="saving-spinner" aria-hidden="true"></span><h2>출석을 기록하고 있어요</h2><p>'+esc(member.name)+' 님 · '+esc(schedule.program.name)+'</p><p>잠시 기다려 주세요. 여러 번 누르지 않아도 돼요.</p></div>');
   const spinner=$('#dialogcontent .saving-spinner'),dialog=$('#dialog');
   const isCurrent=()=>dialog.open&&dialog.contains(spinner);
   try{
    await commitAttendance(member.id,date,'출석',true,undefined,schedule);
+   globalThis.recordCheckinEvent?.('저장 성공');
    refreshKioskAfterDialog();
-   if(!isCurrent())return;
+   if(!isCurrent()){globalThis.recordCheckinEvent?.('완료 전 닫기');return}
    if(status(member)==='결석'){showAbsenceNotice();return}
-   replaceKioskDialog(`<div role="status" class="kiosk-checkin-success"><span class="successmark" aria-hidden="true">✓</span><h2>출석이 완료됐어요.</h2><p>${esc(schedule.program.name)}</p></div>`);
+   replaceKioskDialog(`<div role="status" class="kiosk-checkin-success"><span class="successmark" aria-hidden="true">✓</span><h2 tabindex="-1" id="kioskCheckinComplete">${esc(member.name)} 님,<br>출석이 완료됐어요.</h2><p>${esc(schedule.program.name)}</p><p>${esc(prettyDate)}</p></div>`);
+   globalThis.recordAttendanceTiming?.('출석 완료',Date.now()-tappedAt);
+   $('#closeDialog').textContent='확인했어요';
+   $('#kioskCheckinComplete').focus({preventScroll:true});
    say(member.name+' 님, '+schedule.program.name+' 출석이 완료됐어요.');
-   const success=$('#dialogcontent .kiosk-checkin-success');
-   const timer=setTimeout(()=>{if(dialog.open&&dialog.contains(success))dialog.close()},4000);
-   dialog.addEventListener('close',()=>clearTimeout(timer),{once:true});
   }catch(error){
+   globalThis.recordCheckinEvent?.('저장 실패');
    if(error.currentStatus!==undefined)refreshKioskAfterDialog();
-   if(!isCurrent())return;
+   if(!isCurrent()){globalThis.recordCheckinEvent?.('완료 전 닫기');return}
    if(error.code==='ABSENCE_LOCKED'){showAbsenceNotice();return}
    replaceKioskDialog('<h2>출석을 확인해 주세요</h2><p>'+esc(error.message)+'</p><button type="button" class="secondary" id="kioskRetry">다시 확인</button>');
    $('#kioskRetry').onclick=()=>openPublicCheckin(id,requestedSchedule,communityId);
@@ -129,19 +139,26 @@ function bindParticipantSearch(){
  search.oninput=paint;paint();
 }
 function kioskAffiliationChoices(){
- const groups=management.kioskAffiliations();
- return '<section class="kiosk-affiliation-entry" aria-labelledby="kioskAffiliationTitle"><h2 id="kioskAffiliationTitle">내 대기실에서 찾기</h2><p class="kiosk-waiting-room-help">활동 전후에 기다리는 곳을 골라 주세요.</p><div class="kiosk-program-grid">'+groups.map((community,index)=>
-  '<button type="button" class="kiosk-program-card" data-kiosk-affiliation="'+esc(community.id)+'"><span class="communityicon '+['green','blue','orange','purple'][index%4]+'">'+groupIcon(index,community.shape)+'</span><strong>'+esc(community.name)+'</strong></button>'
- ).join('')+'</div></section>';
+ const groups=management.kioskAffiliations(),counts=new Map();
+ for(const member of management.list('members')){
+  const id=management.memberGroupAt(member,date);
+  if(!counts.has(id))counts.set(id,{total:0,present:0});
+  const count=counts.get(id);count.total++;
+  if(['출석','지각','조퇴'].includes(status(member)))count.present++;
+ }
+ return '<section class="kiosk-affiliation-entry" aria-labelledby="kioskAffiliationTitle"><h2 id="kioskAffiliationTitle">내 대기실에서 찾기</h2><p class="kiosk-waiting-room-help">활동 전후에 기다리는 곳을 골라 주세요.</p><div class="kiosk-program-grid">'+groups.map((community,index)=>{
+  const count=counts.get(community.id)||{total:0,present:0};
+  return '<button type="button" class="kiosk-program-card" data-kiosk-affiliation="'+esc(community.id)+'" aria-label="'+esc(community.name)+' 출석 '+count.present+'명, 전체 '+count.total+'명"><span class="communityicon '+['green','blue','orange','purple'][index%4]+'">'+groupIcon(index,community.shape)+'</span><span class="kiosk-room-label"><strong>'+esc(community.name)+'</strong><span class="kiosk-room-count">출석 '+count.present+' / '+count.total+'명</span></span></button>';
+ }).join('')+'</div></section>';
 }
 kiosk=function(){
  const closed=management.holidayName(date),holidayPending=!holidayYears.has(date.slice(0,4));
- const ready=team.active&&team.programCheckin&&!holidayPending&&!closed;
+ const ready=team.active&&(!team.dataDate||team.dataDate===date)&&team.programCheckin&&!holidayPending&&!closed;
  const schedules=ready?management.schedulesOn(date):[],period=activeKioskPeriod(schedules);
  const selected=ready?selectedKioskProgram():null;
  const schedule=selected&&ManagementStore.scheduleSlot(selected)===period?selected:null;
  const message=team.error?'공동 저장을 연결하려면 직원에게 알려 주세요.':closed?`오늘은 ${esc(closed)}입니다.`:team.active&&!team.programCheckin?'프로그램 출석을 사용하려면 직원이 서버를 업데이트해야 해요.':!ready?'오늘 프로그램을 확인하고 있어요.':management.afternoonClosed(date)?'오늘은 오후 프로그램이 없어요.':'';
- return `<div class="kiosk-flow"><div class="welcome-line"><span>성인지원팀 · 출석하기</span>${clockMarkup()}</div>${message?`<p class="public-service-notice" role="status">${message}</p>`:''}<div class="compact-welcome">${bannerMarkup('kiosk')}</div>${ready?`<section class="kiosk-photo-entry"><button type="button" class="primary" id="startNameSearch" aria-controls="participantSearchPanel" aria-expanded="${participantSearchOpen}">이름으로 찾기</button><button type="button" class="secondary" id="kioskReadHelp">🔊 방법 듣기</button></section><section class="participant-search" id="participantSearchPanel" ${participantSearchOpen?'':'hidden'}><label for="participantSearch">참여자 이름</label><input type="search" id="participantSearch" autocomplete="off" value="${esc(participantSearchQuery)}"><div id="participantSearchResults" class="participant-search-results"></div></section><section class="kiosk-program-section"><h2>오늘 프로그램</h2>${kioskProgramChoices(schedules,period)}${schedule?kioskProgramSummary(schedule):''}</section>${kioskAffiliationChoices()}`:''}<div class="bottomhelp"><button id="askStaff" class="secondary">직원에게 도움 요청하기</button></div></div>`;
+ return `<div class="kiosk-flow"><div class="welcome-line"><span>성인지원팀 · 출석하기</span>${clockMarkup()}</div>${message?`<p class="public-service-notice" role="status">${message}</p>`:''}<div class="compact-welcome">${bannerMarkup('kiosk')}</div>${!ready&&team.loading?window.KioskStartupPreview?.markup(date)||'':''}${ready?`<section class="kiosk-photo-entry"><button type="button" class="primary" id="startNameSearch" aria-controls="participantSearchPanel" aria-expanded="${participantSearchOpen}">이름으로 찾기</button><button type="button" class="secondary" id="kioskReadHelp">🔊 방법 듣기</button></section><section class="participant-search" id="participantSearchPanel" ${participantSearchOpen?'':'hidden'}><label for="participantSearch">참여자 이름</label><input type="search" id="participantSearch" autocomplete="off" value="${esc(participantSearchQuery)}"><div id="participantSearchResults" class="participant-search-results"></div></section>${kioskAffiliationChoices()}<section class="kiosk-program-section"><h2>오늘 프로그램</h2>${kioskProgramChoices(schedules,period)}${schedule?kioskProgramSummary(schedule):''}</section>`:''}<div class="bottomhelp"><button id="askStaff" class="secondary">직원에게 도움 요청하기</button></div></div>`;
 };
 const previousPickerBind=bindManagement;
 bindManagement=function(page){
@@ -185,8 +202,18 @@ bindManagement=function(page){
 const usabilityDashboard=dashboard;
 dashboard=function(){
  const output=usabilityDashboard().replaceAll('예시 일정','오늘 일정');
- const overlaps=management.list('members').filter(m=>management.conflictsFor(m.id,date).length).length;
- const unassigned=management.schedulesOn(date).filter(s=>s.audienceMode==='individual'&&!management.eligibleMembers(s,date).length).length;
+ const sessions=management.schedulesOn(date),timesByPerson=new Map(),overlapping=new Set();
+ let unassigned=0;
+ for(const session of sessions){
+  const members=management.eligibleMembers(session,date,sessions);
+  if(session.audienceMode==='individual'&&!members.length)unassigned++;
+  for(const member of members){
+   const previous=timesByPerson.get(member.id)||[];
+   if(previous.some(s=>s.start<session.end&&session.start<s.end))overlapping.add(member.id);
+   previous.push(session);timesByPerson.set(member.id,previous);
+  }
+ }
+ const overlaps=overlapping.size;
  const failed=management.data.entries.filter(e=>e.sync==='error').length;
  const tasks=[[overlaps,'시간이 겹치는 참여자','timetable/personal','명'],[unassigned,'참여자 미배정 일정','programs/schedules','건'],[failed,'실적 전송 오류','workspace','건']].filter(x=>x[0]);
  if(!tasks.length)return output;
@@ -194,3 +221,90 @@ dashboard=function(){
  return output.replace('<section class="metrics">',html+'<section class="metrics">');
 };
 render();
+
+/* The session clock never navigates away from an unfinished editor. */
+function adminSessionClock(now,info){
+ if(!info?.authenticated)return {text:'로그인 만료 · 다시 로그인',warning:true};
+ if(!info.expiresAt)return {text:'로그인 남은 시간 확인 필요 · 다시 로그인',warning:true};
+ const seconds=Math.max(0,Math.ceil((info.expiresAt-now)/1000));
+ if(!seconds)return {text:'로그인 시간 만료 · 다시 로그인',warning:true};
+ const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;
+ return {text:'로그인 남은 시간 '+[h,m,s].map(n=>String(n).padStart(2,'0')).join(':'),warning:seconds<=300};
+}
+function updateAdminSessionClock(){
+ const header=document.querySelector('.headeractions');if(!header)return;
+ let node=document.querySelector('#adminSessionClock');
+ const info=window.googleSessionInfo?.();
+ if(document.body.classList.contains('participant-mode')||(!adminSession&&!info?.authenticated)){if(node)node.remove();return}
+ if(!node){node=document.createElement('a');node.id='adminSessionClock';node.href='#login';node.title='관리자 비밀번호로 다시 로그인하면 시간이 새로 시작됩니다.';header.append(node)}
+ const clock=adminSessionClock(Date.now(),info);node.textContent=clock.text;node.classList.toggle('session-warning',clock.warning);
+}
+window.addEventListener('ch-session-change',updateAdminSessionClock);
+setInterval(updateAdminSessionClock,1000);
+const previousSessionBind=bindManagement;
+bindManagement=function(page){previousSessionBind(page);updateAdminSessionClock();bindProgramStaffQuickEditors()};
+
+const programStaffDrafts=new Map();
+function scheduleEditDate(schedule,today){
+ if(schedule.date)return schedule.date;
+ if(schedule.validFrom&&today<schedule.validFrom)return schedule.validFrom;
+ if(schedule.validTo&&today>schedule.validTo)return schedule.validTo;
+ return today;
+}
+function programStaffQuickEditor(schedule){
+ const days=schedule.date?[new Date(schedule.date+'T12:00:00Z').getUTCDay()]:schedule.weekdays;
+ const ids=schedule.facilitatorIds||management.find('programs',schedule.programId)?.facilitatorIds||[];
+ return days.map(day=>esc('일월화수목금토'[day]+'요일 진행 · '+(management.staffNames(ids)||'미지정'))).join('<br>');
+}
+function updateScheduleStaff(store,scheduleId,assignments,from){
+ const schedule=store.find('schedules',scheduleId);if(!schedule||schedule.active===false)throw Error('변경할 일정을 다시 확인해 주세요.');
+ const days=schedule.date?[new Date(schedule.date+'T12:00:00Z').getUTCDay()]:schedule.weekdays;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(from))throw Error('변경 적용일을 선택해 주세요.');
+ const mapping={};for(const day of days){const id=assignments[day];if(!store.list('staff').some(staff=>staff.id===id))throw Error('운영 요일별 담당 직원을 선택해 주세요.');mapping[day]=id}
+ const previousIds=schedule.facilitatorIds||store.find('programs',schedule.programId)?.facilitatorIds||[];
+ if(days.every(day=>mapping[day]===(schedule.reportStaffByWeekday?.[day]||schedule.reportStaffId||(previousIds.length===1?previousIds[0]:''))))return schedule;
+ const fields={facilitatorIds:[...new Set(Object.values(mapping))],reportStaffByWeekday:mapping,reportStaffId:''};
+ return schedule.date?store.save('schedules',scheduleId,fields,from):store.reviseSchedule(scheduleId,fields,from);
+}
+function scheduleChangeSummary(id,from){
+ const schedule=management.find('schedules',id);
+ if(!schedule||!/^\d{4}-\d{2}-\d{2}$/.test(from))return '적용 날짜를 선택해 주세요.';
+ const weekdays=schedule.date?'':(schedule.weekdays||[]).map(d=>'일월화수목금토'[d]).join('·')+'요일';
+ const label=[management.find('programs',schedule.programId)?.name,weekdays,from+'부터 적용'].filter(Boolean).join(' · ');
+ for(let offset=0;offset<7;offset++){
+  const day=ManagementStore.addDays(from,offset),occurrences=management.schedulesOn(day),item=occurrences.find(s=>s.id===id);
+  if(item)return label+' · '+day+' 배정 '+management.eligibleMembers(item,day,occurrences).length+'명';
+ }
+ return label+' · 적용일부터 7일 내 운영 회차 없음';
+}
+function bindProgramStaffQuickEditors(){
+ document.querySelectorAll('[data-owner-history]').forEach(button=>button.onclick=()=>openReportOwnerHistory(button.dataset.ownerHistory));
+ document.querySelectorAll('[data-program-start-edit]').forEach(button=>button.onclick=()=>openScheduleStartEditor(button.dataset.programStartEdit));
+ document.querySelectorAll('[data-program-add-schedule]').forEach(button=>button.onclick=()=>openProgramRegistration(button.dataset.programAddSchedule,'new'));
+ document.querySelectorAll('[data-split-weekdays]').forEach(button=>button.onclick=()=>{
+  const id=button.dataset.splitWeekdays,schedule=management.find('schedules',id),from=programStaffDrafts.get(id)?.from||scheduleEditDate(schedule,date);
+  modal('<h2>요일별 일정으로 나누기</h2><p>'+esc(management.find('programs',schedule.programId)?.name||'프로그램')+' · '+esc(from)+'부터 각 요일을 별도 일정으로 관리합니다.</p><p>현재 참여자 명단은 각 요일에 유지됩니다. 나눈 뒤 요일별 담당자와 참여자를 각각 수정해 주세요. 이전 기록은 보관합니다.</p><button type="button" class="primary" id="confirmSplitWeekdays">요일별로 나누기</button>');
+  $('#confirmSplitWeekdays').onclick=async()=>{
+   const confirm=$('#confirmSplitWeekdays');confirm.disabled=true;
+   if(transaction(()=>management.splitScheduleWeekdays(id,from))){if(team.active){clearTimeout(configTimer);await saveTeamConfig()}$('#dialog').close();programStaffDrafts.delete(id);render();toast(team.error||'요일별로 나눴습니다. 각 행에서 담당자와 참여자를 수정해 주세요.')}else confirm.disabled=false;
+  };
+ });
+ document.querySelectorAll('[data-program-schedule-edit]').forEach(button=>button.onclick=()=>{const schedule=management.find('schedules',button.dataset.programScheduleEdit);if(schedule)openProgramRegistration(schedule.programId,schedule.id)});
+ document.querySelectorAll('[data-quick-schedule]').forEach(box=>{
+ const id=box.dataset.quickSchedule,button=box.querySelector('[data-quick-staff-save]'),feedback=box.querySelector('[data-quick-staff-error]');
+ const capture=()=>{const pending=programStaffDrafts.get(id);if(pending?.applied){feedback.textContent='앞선 변경을 서버에 저장한 뒤 다시 수정해 주세요.';return pending}const draft={assignments:Object.fromEntries([...box.querySelectorAll('[data-quick-staff]')].map(input=>[input.dataset.quickStaff,input.value])),from:box.querySelector('[data-quick-from]').value,error:''};programStaffDrafts.set(id,draft);button.disabled=false;feedback.textContent='';box.querySelector('.quick-apply-summary').textContent=scheduleChangeSummary(id,draft.from);return draft};
+ box.querySelectorAll('input,select').forEach(input=>input.onchange=capture);
+ button.onclick=async()=>{
+  const draft=programStaffDrafts.get(id)||capture();draft.saving=true;button.disabled=true;button.textContent='저장 중…';box.querySelectorAll('input,select').forEach(input=>input.disabled=true);
+  try{
+   if(team.error){if(draft.applied&&configRetryable){team.error='';configRetryable=false}else throw Error(team.error)}
+   if(team.active&&!team.weekdayReportTabs)throw Error('요일별 담당 배정용 Apps Script 서버를 먼저 적용해 주세요.');
+   let saved;const before=JSON.stringify(management.data);
+   try{if(draft.applied)saved=management.find('schedules',draft.savedId);else{saved=updateScheduleStaff(management,id,draft.assignments,draft.from);if(!persist())throw Error('기기에 저장하지 못했습니다.');draft.applied=true;draft.savedId=saved.id}}catch(error){management.data=JSON.parse(before);throw error}
+   refreshCollections();
+   if(team.active){clearTimeout(configTimer);await saveTeamConfig();if(team.error)throw Error(team.error)}
+   programStaffDrafts.delete(id);if(saved.id!==id)programStaffDrafts.delete(saved.id);render();toast('요일별 담당자를 저장했습니다. 이전 출석·실적은 보관합니다.');
+  }catch(error){draft.saving=false;draft.error=error.message;feedback.textContent=error.message;button.disabled=false;button.textContent='담당자 저장';box.querySelectorAll('input,select').forEach(input=>input.disabled=false)}
+ };
+ });
+}
