@@ -49,6 +49,9 @@ function weekControls(personal=false){
   return `<div class="weektoolbar"><button class="secondary" data-print-document title="인쇄 설정 · A4 가로, 배율 100%, 머리글·바닥글 끄기">인쇄 / PDF 저장</button><div class="weeknav"><button class="secondary" id="previousWeek" aria-label="이전 주">←</button><label>주간 기준일<input id="weekDate" type="date" value="${weekStart}"></label><button class="secondary" id="nextWeek" aria-label="다음 주">→</button><button class="secondary" id="thisWeek">이번 주</button></div><div class="weekfilters">${personal?`<label>사례관리 담당<select id="caseStaffFilter"><option value="">전체 직원</option>${opts(management.list('staff'),caseStaffFilter)}</select></label><label>참여자<select id="personalMember">${opts(members,personalMemberId)}</select></label>`:`<label>커뮤니티<select id="timetableCommunity"><option value="">전체 커뮤니티</option>${opts(management.list('communities'),timetableCommunity)}</select></label>`}</div></div>`;
 }
 function scheduledStaffLabel(schedule,day){
+ if(schedule.facilitatorIds?.length&&(schedule.reportAssignmentMode==='participant'||schedule.date||schedule.weekdays?.length===1||schedule.isException)){
+  return management.staffNames(schedule.facilitatorIds)||'미지정';
+ }
  const weekday=new Date(day+'T12:00:00Z').getUTCDay();
  if(schedule.reportAssignmentMode==='participant'){
   const members=new Set(management.data.enrollments.filter(e=>e.scheduleId===schedule.id&&e.active!==false&&e.from<=day&&(!e.to||e.to>=day)).map(e=>e.memberId));
@@ -200,7 +203,8 @@ function saveProgramWithSchedule(store,programFields,scheduleFields,today){
 function updateProgramWithSchedule(store,programId,scheduleId,programFields,scheduleFields,today){
  const before=JSON.stringify(store.data);
  try{
-  const program=store.save('programs',programId,programFields,today),old=scheduleId?store.find('schedules',scheduleId):null;
+  const defaults=scheduleId?{...programFields,facilitatorIds:store.find('programs',programId).facilitatorIds}:programFields;
+  const program=store.save('programs',programId,defaults,today),old=scheduleId?store.find('schedules',scheduleId):null;
   if(old&&old.programId!==programId)throw Error('프로그램의 일정을 다시 선택해 주세요.');
   let schedule;
   if(!old)schedule=store.save('schedules','',{...scheduleFields,programId},today);
@@ -245,7 +249,7 @@ function openProgramRegistration(programId='',selectedScheduleId='',draft=null){
     if(lastDay&&lastDay<date)throw Error('오늘 이후에 운영할 일정을 입력해 주세요.');
     management.find('programs',programId).active=true;
    }
-   const result=(editing?(store,pf,sf,today)=>updateProgramWithSchedule(store,programId,selectedSchedule?.id||'',pf,sf,today):saveProgramWithSchedule)(management,{name:fd.get('name'),areaId:fd.get('areaId'),facilitatorIds:staffIds},{date:weekly?'':fd.get('date'),weekdays:weekly?fd.getAll('weekday').map(Number):[],validFrom:weekly?fd.get('validFrom'):'',validTo:weekly?fd.get('validTo'):'',start:fd.get('start'),end:fd.get('end'),location:fd.get('location'),facilitatorIds:staffIds,reportStaffByWeekday:collectReportAssignments(fd),audienceMode:fd.get('audienceMode'),communityId:fd.get('audienceMode')==='community'?fd.get('communityId'):''},date);
+   const result=(editing?(store,pf,sf,today)=>updateProgramWithSchedule(store,programId,selectedSchedule?.id||'',pf,sf,today):saveProgramWithSchedule)(management,{name:fd.get('name'),areaId:fd.get('areaId'),facilitatorIds:staffIds},{date:weekly?'':fd.get('date'),weekdays:weekly?fd.getAll('weekday').map(Number):[],validFrom:weekly?fd.get('validFrom'):'',validTo:weekly?fd.get('validTo'):'',start:fd.get('start'),end:fd.get('end'),location:fd.get('location'),facilitatorIds:staffIds,reportAssignmentMode:fd.get('reportAssignmentMode')||selectedSchedule?.reportAssignmentMode||'weekday',reportStaffByWeekday:collectReportAssignments(fd),audienceMode:fd.get('audienceMode'),communityId:fd.get('audienceMode')==='community'?fd.get('communityId'):''},date);
    if(restoring){
     management.save('programs',programId,{selectionHidden:false,deletedAt:''},date);
     if(!management.programEnabled(programId,date))management.setProgramEnabled(programId,true,date);
