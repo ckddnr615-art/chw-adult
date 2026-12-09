@@ -538,6 +538,8 @@ const teamBoot=bootTeam();
 render();
 function sharedScreenCanRefresh(){
  if($('#dialog')?.open||document.activeElement?.closest('#summaryAttendanceForm,#participantSearch,#calendarNoteForm,[data-quick-schedule]'))return false;
+ const notice=$('.attendance-notices form');
+ if(notice?.elements&&(notice.elements.message.value||notice.elements.deadline.value))return false;
  const calendar=$('#calendarNoteForm');
  if(calendar&&(calendar.dataset.editing||[...calendar.querySelectorAll('input,textarea')].some(input=>input.value.trim())))return false;
  return true;

@@ -137,3 +137,7 @@
  #main .weekly-timetable th {font-size:16px;line-height:1.5;word-break:keep-all;overflow-wrap:anywhere}
  #main .weekly-timetable th small {font-size:15px}
 }
+.dashboard-notice-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,30%);gap:16px;align-items:start}
+.dashboard-notice-layout > section {min-width:0;margin-top:0}
+.dashboard-notice-layout .attendance-notices textarea {width:100%}
+@media (max-width:1150px){.dashboard-notice-layout {grid-template-columns:minmax(0,1fr)}}
