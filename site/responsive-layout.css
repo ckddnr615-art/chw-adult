@@ -91,7 +91,7 @@
 
 .attendance-top-layout {display:grid;grid-template-columns:minmax(0, 2fr) minmax(16rem, 1fr);gap:1rem;align-items:start}
 .attendance-top-layout > * {min-width:0}
-.attendance-notices {position:sticky;top:5rem}
+.attendance-notices {width:100%;margin-bottom:1rem}
 .attendance-notices ul {list-style:none;padding:0;margin:0;max-height:60vh;overflow:auto}
 .attendance-notices li {padding:.75rem 0;border-top:1px solid #d9e2ef}
 .attendance-notices li p {white-space:pre-wrap;overflow-wrap:anywhere}
@@ -125,4 +125,15 @@
  @media(max-width:600px) {
   #main:has(.dashboard-calendar) .calendar-days button small {font-size:14px;white-space:normal}
  }
+}
+
+@media screen {
+ .participant-mode #kioskPeriodPrograms .kiosk-program-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
+ .participant-mode #kioskPeriodPrograms .kiosk-program-card {height:auto;text-align:left}
+ .participant-mode #kioskPeriodPrograms .kiosk-program-card :is(strong,small,.kiosk-program-count) {word-break:keep-all;overflow-wrap:anywhere}
+ .participant-mode #kioskPeriodPrograms .kiosk-program-card small {display:block;font-size:18px;line-height:1.5}
+ #main .weekly-timetable .timetable-card strong {font-size:20px;line-height:1.4}
+ #main .weekly-timetable .timetable-card span,
+ #main .weekly-timetable th {font-size:16px;line-height:1.5;word-break:keep-all;overflow-wrap:anywhere}
+ #main .weekly-timetable th small {font-size:15px}
 }

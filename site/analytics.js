@@ -93,7 +93,7 @@ function bindDashboardCalendar(){
 }
 
 dashboard=function(){const stats=analysisMember?analysisData():{members:[],days:[],programs:[]},todayAttendance=periodAttendanceData(date,date),todayPresent=people.filter(m=>records[date+':'+m.id]==='출석').length;
-return heading('운영 대시보드','팀 운영 대시보드 · '+prettyDate,'<a class="primary" href="#attendance">오늘 출결 확인 ↗</a><button id="backupDashboard" class="secondary">운영 자료 백업</button>')+dashboardCalendar()+
+return heading('운영 대시보드','팀 운영 대시보드 · '+prettyDate,'<a class="primary" href="#attendance">오늘 출결 확인 ↗</a><button id="backupDashboard" class="secondary">운영 자료 백업</button>')+attendanceNoticeBoard()+dashboardCalendar()+
 '<section class="metrics">'+[['오늘 출석',todayPresent,'명'],['등록 참여자',people.length,'명'],['오늘 프로그램',management.schedulesOn(date).length,'개'],['오늘 참석률',todayAttendance.rate===null?'—':todayAttendance.rate,'%',todayAttendance.present+' / '+todayAttendance.expected+'명']].map(m=>'<div class="metric"><div class="metriclabel">'+m[0]+'</div><strong>'+m[1]+'<small>'+m[2]+'</small></strong>'+(m[3]?'<p class="metric-basis">'+m[3]+'</p>':'')+'</div>').join('')+'</section>'+
 '<div class="grid dashboard-operations-grid"><section class="panel today-program-panel"><div class="panelhead"><h2>오늘의 프로그램</h2><a class="textbutton" href="#timetable/staff">시간표 보기 ↗</a></div>'+dashboardProgramList()+'</section>'+periodAttendanceCard()+'</div>'+
 '<div class="insight-heading"><div><p class="eyebrow">ATTENDANCE INSIGHTS</p><h2>출석 현황 분석</h2></div><button id="exportAnalysis" class="secondary">↓ 참석률 CSV</button></div><section class="panel period-panel"><div class="analysis-filters"><label>시작일<input id="analysisFrom" type="date" value="'+analysisFrom+'" max="'+date+'"></label><label>종료일<input id="analysisTo" type="date" value="'+analysisTo+'" max="'+date+'"></label><label>대상 이름 검색<input id="targetSearch" type="search" placeholder="이름으로 검색" value="'+esc(targetSearch)+'"></label><label>대상 이름<select id="analysisTarget"><option value="">참여자를 선택해 주세요</option>'+opts(management.list('members').filter(m=>m.name.includes(targetSearch)),analysisMember)+'</select></label></div></section><div class="insights-grid">'+linkedAttendanceCharts(stats)+'</div>'+weekdayAttendanceTable(stats);
@@ -101,7 +101,7 @@ return heading('운영 대시보드','팀 운영 대시보드 · '+prettyDate,'<
 const analysisBind=bindManagement;
 bindManagement=function(page){analysisBind(page);if(page!=='dashboard')return;bindPeriodAttendance();
  $('#backupDashboard').onclick=downloadTeamBackup;
- bindDashboardCalendar();
+ bindDashboardCalendar();bindAttendanceNotices();
 
  const refreshInsights=async()=>{const from=$('#analysisFrom').value,to=$('#analysisTo').value,id=$('#analysisTarget').value;if(!from||!to||from>to||to>date||dateSpan(from,to).length>=366){toast('오늘까지, 1년 이내의 날짜 범위를 선택해 주세요.');return}analysisFrom=from;analysisTo=to;analysisGroup='';analysisStaff='';analysisMember=id;try{for(const year of new Set(dateSpan(from,to).map(d=>d.slice(0,4))))await ensureHolidayYear(year);if(team.active)for(const month of new Set(dateSpan(from,to).map(d=>d.slice(0,7))))await loadTeamMonth(month);if(location.hash==='#dashboard')render()}catch(error){toast('자료를 불러오지 못했습니다. '+error.message)}};
  $('#analysisTarget').onchange=refreshInsights;$('#analysisFrom').onchange=refreshInsights;$('#analysisTo').onchange=refreshInsights;
@@ -123,10 +123,10 @@ async function saveSharedCalendarItem(after,before){
   render();
  }
 
-function attendanceSheetLink(){
+function attendanceSheetLink(label='연결된 구글 시트 열기 ↗'){
  const id=team.authenticated&&team.attendanceSheetId;
  if(!id||!/^[-A-Za-z0-9_]+$/.test(id))return '<button class="secondary" disabled title="공유 서버에서 시트 주소를 확인해야 합니다">연결 시트 확인 필요</button>';
- return '<a class="secondary" href="https://docs.google.com/spreadsheets/d/'+id+'/edit" target="_blank" rel="noopener noreferrer">연결된 구글 시트 열기 ↗</a>';
+ return '<a class="secondary" href="https://docs.google.com/spreadsheets/d/'+id+'/edit" target="_blank" rel="noopener noreferrer">'+label+'</a>';
 }
 function attendanceNoticeBoard(){
  const notices=(management.data.calendarNotes||[]).filter(row=>row.kind==='attendanceNotice'&&row.active!==false)
