@@ -207,7 +207,15 @@ function restoreItem(type,id){if(transaction(()=>{const item=management.find(typ
 
 function caseRegisterGroups(store,attendance,month,today){
   const dates=registerDates(month);
-  const groups=new Map();
+  const groups=new Map(),dailyAudience=new Map();
+  const expectedOn=(memberId,day)=>{
+   if(!dailyAudience.has(day)){
+    const schedules=store.schedulesOn(day),ids=new Set();
+    for(const schedule of schedules)for(const member of store.eligibleMembers(schedule,day,schedules))ids.add(member.id);
+    dailyAudience.set(day,ids);
+   }
+   return dailyAudience.get(day).has(memberId);
+  };
   for(const member of store.data.members){
     if(member.active===false&&!dates.some(day=>attendance[day+':'+member.id]))continue;
     const assignedRows=new Map();
@@ -219,7 +227,7 @@ function caseRegisterGroups(store,attendance,month,today){
       if(!attendance[key]&&((!store.memberGroupAt(member,day)&&!beforeRegistration)||(member.active===false&&(!archiveDay||day>archiveDay))))continue;
       const staffId=store.caseManagerAt(member.id,beforeRegistration?registeredFrom:day)||'unassigned';
       if(!assignedRows.has(staffId))assignedRows.set(staffId,{member,cells:dates.map(()=>null)});
-      const mark=store.registerMark(attendance,member.id,day,today);
+      const mark=store.registerMark(attendance,member.id,day,today,expectedOn);
       assignedRows.get(staffId).cells[index]={key,mark:beforeRegistration&&!attendance[key]?(mark==='휴'?'휴':''):mark,...(beforeRegistration&&!attendance[key]?{readOnly:true}:{})};
     }
     for(const [staffId,row] of assignedRows){
@@ -233,7 +241,7 @@ function caseRegisterGroups(store,attendance,month,today){
   return [...groups.values()].sort((a,b)=>a.id==='unassigned'?1:b.id==='unassigned'?-1:a.name.localeCompare(b.name,'ko'));
 }
 function registerDates(month){return Array.from({length:monthDays(month)},(_,i)=>month+'-'+String(i+1).padStart(2,'0'))}
-function visibleRegisterGroups(month){return caseRegisterGroups(management,records,month,date).filter(group=>!reportStaff||group.id===reportStaff)}
+function visibleRegisterGroups(month,groups=caseRegisterGroups(management,records,month,date)){return groups.filter(group=>!reportStaff||group.id===reportStaff)}
 function registerCell(cell,member,index){
   if(!cell)return '<td class="register-unassigned-day"></td>';
   if(cell.readOnly)return '<td title="등록 전 날짜">'+(cell.mark==='휴'?'휴':'')+'</td>';
@@ -250,11 +258,11 @@ function registerViewDates(month,view=registerView){
  const weekday=new Date(focus+'T12:00:00Z').getUTCDay(),monday=ManagementStore.addDays(focus,-((weekday+6)%7)),end=ManagementStore.addDays(monday,6);
  return dates.filter(day=>day>=monday&&day<=end);
 }
-monthTable=function(month,view=registerView){
+monthTable=function(month,view=registerView,groups){
   if(!holidayYears.has(month.slice(0,4)))return '<p class="notice">공휴일 확인 후 출석부를 표시합니다.</p>';
   const dates=registerViewDates(month,view),columns=dates.length+1;
   const headings=dates.map(day=>'<th scope="col" title="'+esc(management.holidayName(day))+'">'+Number(day.slice(8))+'</th>').join('');
-  const body=visibleRegisterGroups(month).map(group=>{
+  const body=visibleRegisterGroups(month,groups).map(group=>{
     const rows=group.rows.map(({member,cells})=>'<tr><th scope="row">'+esc(member.name)+'</th>'+dates.map(day=>{const index=Number(day.slice(8))-1;return registerCell(cells[index],member,index)}).join('')+'</tr>').join('');
     return '<tbody><tr class="register-staff"><th scope="rowgroup" colspan="'+columns+'">'+esc(group.name)+(group.archived?' (삭제한 직원)':'')+'</th></tr>'+rows+'</tbody>';
   }).join('')||'<tbody><tr><td colspan="'+columns+'">해당 월에 조회할 참여자가 없습니다.</td></tr></tbody>';
@@ -264,7 +272,8 @@ reports=function(){
   const staff=caseRegisterGroups(management,records,reportMonth,date);
   const options='<option value="">전체 담당자</option>'+opts(staff,reportStaff,s=>s.name+(s.archived?' (삭제한 직원)':''));
   return heading('월별 출석부','출석 / · 결석 O · 주말과 휴무일 휴. 지난 운영일과 오늘의 미입력은 결석으로 표시합니다.')+
-    '<section class="panel"><div class="filters"><label>조회 월<input id="reportMonth" type="month" value="'+esc(reportMonth)+'" required></label><label>사례관리 담당자<select id="reportStaff">'+options+'</select></label><button class="secondary" data-print-document title="인쇄 설정 · A4 가로, 배율 100%, 머리글·바닥글 끄기">인쇄 / PDF 저장</button><button id="exportRegister" class="secondary">↓ 월별 CSV 다운로드</button></div><p class="notice">담당자가 바뀐 날부터 새 담당자 출석부에 표시됩니다. 신규 등록자의 등록 월도 월초부터 주말·휴무일을 표시하며, 등록 전 평일은 빈칸으로 둡니다. 날짜 칸을 눌러 출결을 수정할 수 있습니다.</p><div class="register-view-tools"><label>화면 보기<select id="registerView"><option value="month" '+(registerView==='month'?'selected':'')+'>월 전체</option><option value="week" '+(registerView==='week'?'selected':'')+'>주간 보기</option><option value="day" '+(registerView==='day'?'selected':'')+'>하루 보기</option></select></label><label>기준 날짜<input type="date" id="registerFocusDate" min="'+reportMonth+'-01" max="'+registerDates(reportMonth).slice(-1)[0]+'" value="'+(registerFocusDate.startsWith(reportMonth+'-')?registerFocusDate:reportMonth+'-01')+'"></label><p>화면은 일·주·월로 바꿔 볼 수 있습니다. 인쇄와 CSV는 월 전체입니다.</p></div><div id="monthTable" class="tablewrap">'+monthTable(reportMonth)+'</div></section>';
+    '<nav class="admin-section-actions report-navigation" aria-label="출석부 선택"><a class="secondary" href="#reports" aria-current="page">전체 인원 출석부</a><a class="secondary" href="#program-reports/register/'+esc(reportMonth)+'">프로그램별 출석부 ↗</a></nav>'+
+    '<section class="panel"><div class="filters"><label>조회 월<input id="reportMonth" type="month" value="'+esc(reportMonth)+'" required></label><label>사례관리 담당자<select id="reportStaff">'+options+'</select></label><button class="secondary" data-print-document title="인쇄 설정 · A4 가로, 배율 100%, 머리글·바닥글 끄기">인쇄 / PDF 저장</button><button id="exportRegister" class="secondary">↓ 월별 CSV 다운로드</button></div><p class="notice">담당자가 바뀐 날부터 새 담당자 출석부에 표시됩니다. 신규 등록자의 등록 월도 월초부터 주말·휴무일을 표시하며, 등록 전 평일은 빈칸으로 둡니다. 날짜 칸을 눌러 출결을 수정할 수 있습니다.</p><div class="register-view-tools"><label>화면 보기<select id="registerView"><option value="month" '+(registerView==='month'?'selected':'')+'>월 전체</option><option value="week" '+(registerView==='week'?'selected':'')+'>주간 보기</option><option value="day" '+(registerView==='day'?'selected':'')+'>하루 보기</option></select></label><label>기준 날짜<input type="date" id="registerFocusDate" min="'+reportMonth+'-01" max="'+registerDates(reportMonth).slice(-1)[0]+'" value="'+(registerFocusDate.startsWith(reportMonth+'-')?registerFocusDate:reportMonth+'-01')+'"></label><p>화면은 일·주·월로 바꿔 볼 수 있습니다. 인쇄와 CSV는 월 전체입니다.</p></div><div id="monthTable" class="tablewrap">'+monthTable(reportMonth,registerView,staff)+'</div></section>';
 };
 function editDay(key){const d=key.slice(0,10),id=key.slice(11),member=management.find('members',id);modal(`<h2>${esc(member.name)} · ${d}</h2><form id="dayForm" class="entityform"><label>출결 상태<select name="status">${['','출석','결석','지각','조퇴'].map(s=>`<option value="${s}" ${records[key]===s?'selected':''}>${s||'미입력 (기록 삭제)'}</option>`).join('')}</select></label><button type="submit" class="primary">저장</button></form>`);$('#dayForm').onsubmit=e=>{e.preventDefault();const value=new FormData(e.target).get('status');if(transaction(()=>{management.audit(value?'출결 수정':'출결 삭제','days',key,records[key]||'',value);records[key]=value})){$('#dialog').close();render();toast('출결을 저장했습니다.')}}}
 

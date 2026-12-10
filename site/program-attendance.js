@@ -1,5 +1,5 @@
 /* Group by programme, then by session so different attendance times remain visible. */
-function programAttendanceGroups(store, records, day, staffId=''){
+function programAttendanceGroups(store, records, day, staffId='',schedules=store.schedulesOn(day)){
   const groups=new Map();
   const sessions=new Map();
   function session(item){
@@ -12,11 +12,11 @@ function programAttendanceGroups(store, records, day, staffId=''){
     groups.get(groupId).sessions.push(result);
     return result;
   }
-  for(const schedule of store.schedulesOn(day)){
+  for(const schedule of schedules){
     const row=session({scheduleId:schedule.id,programId:schedule.program.id,name:schedule.program.name,
       area:schedule.area.name,staff:schedule.program.staff,start:schedule.start,end:schedule.end,
       staffIds:schedule.facilitatorIds||[],reportAssignmentMode:schedule.reportAssignmentMode,scheduled:true});
-    for(const member of store.eligibleMembers(schedule,day)){
+    for(const member of store.eligibleMembers(schedule,day,schedules)){
       row.rows.set(member.id,{memberId:member.id,name:member.name,reportOwnerId:store.reportOwnerFor(schedule,member.id,day),dayStatus:records[day+':'+member.id]||''});
     }
   }
@@ -38,11 +38,18 @@ function programAttendanceGroups(store, records, day, staffId=''){
   }).filter(group=>group.sessions.length).sort((a,b)=>a.sessions[0].start.localeCompare(b.sessions[0].start)||
     a.name.localeCompare(b.name,'ko'));
 }
-if(typeof module!=='undefined')module.exports=programAttendanceGroups;
+function unassignedProgramMembers(store,day,schedules){
+  if(!schedules.length)return [];
+  const planned=new Set(schedules.flatMap(schedule=>store.eligibleMembers(schedule,day,schedules).map(member=>member.id)));
+  return store.list('members').filter(member=>!planned.has(member.id)&&store.memberGroupAt(member,day))
+    .sort((a,b)=>a.name.localeCompare(b.name,'ko')||a.id.localeCompare(b.id));
+}
 
-let programAttendanceDate='',programAttendanceStaff='';
+if(typeof module!=='undefined')Object.assign(module.exports=programAttendanceGroups,{unassignedProgramMembers});
+
+let programAttendanceDate='',programAttendanceStaff='',programAttendanceReview='all';
 const openProgramGroups=new Set();
-let deskStaff=null;
+let deskStaff=null,deskPeriod='all';
 
 function staffScheduleTable(store,day,selectedStaff){
   const schedules=store.schedulesOn(day);
@@ -53,7 +60,7 @@ function staffScheduleTable(store,day,selectedStaff){
     const assigned=Boolean(selectedStaff&&item.facilitatorIds.includes(selectedStaff));
     const staff=store.staffNames(item.facilitatorIds);
     const period=periodNames.get(ManagementStore.scheduleSlot(item));
-    return `<tr${assigned?' class="staff-desk-assigned"':''}>
+    return `<tr data-desk-period="${esc(ManagementStore.scheduleSlot(item))}"${assigned?' class="staff-desk-assigned"':''}>
       <td><strong>${esc(period)}</strong><span class="staff-desk-detail staff-desk-time"><time>${esc(item.start)}</time> ~ <time>${esc(item.end)}</time></span></td>
       <th scope="row">${esc(item.program.name)}<span class="staff-desk-detail">${esc(item.location||'장소 미정')}${item.isException?' · 오늘 변경':''}</span></th>
       <td class="staff-desk-names">${staff?esc(staff):'<span class="staff-desk-unassigned">미지정</span>'}</td>
@@ -72,32 +79,61 @@ function showStaffDesk(){
     <div class="panelhead staff-desk-heading"><h2 id="staffDeskTitle">담당 직원 오늘 업무</h2>
       <a href="#attendance" class="textbutton" id="deskProgramAttendance">프로그램별 출결 확인 ↗</a></div>
     <h3 id="staffScheduleTitle">오늘 프로그램 전담 담당자</h3>
+    <div class="admin-section-actions" role="group" aria-label="오늘 프로그램 시간대">
+      ${[['all','전체'],['morning','오전'],['afternoon','오후'],['all-day','종일']].map(([key,label])=>`<button type="button" class="secondary" data-desk-period-filter="${key}" aria-pressed="${deskPeriod===key}">${label}</button>`).join('')}
+    </div>
     ${staffScheduleTable(management,date,id)}
+    <p id="deskPeriodEmpty" hidden role="status">이 시간대에 운영하는 프로그램이 없습니다.</p>
     ${staff.length?`<div class="staff-desk-cases"><div class="filters"><label>사례관리 담당 직원<select id="deskStaff"><option value="">직원을 선택해 주세요</option>${opts(staff,id)}</select></label></div>
       ${id?`<h3>담당 참여자 · ${members.length}명</h3><p>${members.map(member=>esc(member.name)+' ('+esc(records[date+':'+member.id]||'미입력')+')').join(' · ')||'담당 참여자가 없습니다.'}</p>`:''}</div>`:''}
   </section>`);
+  const periodButtons=[...document.querySelectorAll('[data-desk-period-filter]')];
+  const periodRows=[...document.querySelectorAll('[data-desk-period]')];
+  const paintPeriod=()=>{
+    for(const button of periodButtons)button.setAttribute('aria-pressed',String(deskPeriod===button.dataset.deskPeriodFilter));
+    for(const row of periodRows)row.hidden=deskPeriod!=='all'&&deskPeriod!==row.dataset.deskPeriod;
+    $('#deskPeriodEmpty').hidden=!periodRows.length||periodRows.some(row=>!row.hidden);
+  };
+  for(const button of periodButtons)button.onclick=()=>{deskPeriod=button.dataset.deskPeriodFilter;paintPeriod()};
+  paintPeriod();
   if($('#deskStaff'))$('#deskStaff').onchange=event=>{deskStaff=event.target.value;render();$('#deskStaff')?.focus()};
-  $('#deskProgramAttendance').onclick=()=>{programAttendanceStaff='';programAttendanceDate=date;selectedDate=date};
+  $('#deskProgramAttendance').onclick=()=>{attendanceWorkspaceView='program';programAttendanceStaff='';programAttendanceDate=date;selectedDate=date};
 }
 
 function programAttendancePanel(){
   const day=programAttendanceDate||date;
-  const groups=programAttendanceGroups(management,records,day,programAttendanceStaff);
+  const schedules=management.schedulesOn(day);
+  const allGroups=programAttendanceGroups(management,records,day,programAttendanceStaff,schedules);
+  const needsReview=row=>row.dayStatus==='출석'&&!row.entry;
+  const sheetFailed=row=>row.entry?.sync==='error';
+  const statuses={review:needsReview,error:sheetFailed};
+  const rows=allGroups.flatMap(group=>group.sessions.flatMap(session=>session.rows));
+  const groups=programAttendanceReview==='all'?allGroups:allGroups.map(group=>({...group,sessions:group.sessions.map(session=>({...session,
+    rows:session.rows.filter(statuses[programAttendanceReview])})).filter(session=>session.rows.length)})).filter(group=>group.sessions.length);
+  const myStaffId=team.staffId;
+  const unassigned=unassignedProgramMembers(management,day,schedules);
   return `<section class="panel program-attendance" id="programAttendancePanel">
     <h2>프로그램별 출결·실적</h2>
     <div class="filters">
-      <label>기준일 <input id="programAttendanceDate" type="date" value="${day}"></label>
       <label>진행 직원 <select id="programAttendanceStaff"><option value="">전체 직원</option>${opts(management.list('staff'),programAttendanceStaff)}</select></label>
-      <button class="secondary" id="refreshProgramAttendance">새로 확인</button>
       <button class="secondary" id="addProgramAttendance" ${team.active&&team.authenticated?'':'disabled'}>＋ 대체 참여 기록</button>
+    </div>
+    <div class="admin-section-actions" role="group" aria-label="프로그램 출결 확인 상태">
+      ${[['all','전체'],['review','참여 확인 필요 '+rows.filter(needsReview).length+'건'],['error','시트 반영 실패 '+rows.filter(sheetFailed).length+'건']].map(([value,label])=>`<button type="button" class="secondary" data-program-attendance-review="${value}" aria-pressed="${programAttendanceReview===value}">${label}</button>`).join('')}
+      ${myStaffId?`<button type="button" class="secondary" id="myProgramAttendance" aria-pressed="${programAttendanceStaff===myStaffId}">내 담당</button>`:''}
     </div>
     ${management.afternoonClosed(day)?'<p class="notice">첫째 수요일 오후 프로그램 없음</p>':''}
     <p class="formhint">${day>date?'미리 입력한 출결은 해당 날짜부터 실적에 반영됩니다. ':''}출석 연동은 배정표를 기준으로 생성됩니다. 실제 참여나 불참을 확인한 뒤 정정할 수 있습니다.</p>
     <p id="programAttendanceFeedback" role="status"></p>
-    ${groups.map(group=>`<details class="program-attendance-group" data-program-group="${esc(group.id)}" ${openProgramGroups.has(group.id)?'open':''}>
+    <details class="attendance-unassigned">
+      <summary>프로그램 미배정 ${schedules.length?unassigned.length+'명':'· 운영 일정 없음'}</summary>
+      ${unassigned.length?`<p>선택한 날짜의 전체 프로그램을 기준으로 확인했습니다.</p><ul>${unassigned.map(member=>'<li>'+esc(member.name)+'</li>').join('')}</ul>`:
+        '<p>'+(schedules.length?'모든 참여자가 프로그램에 배정되어 있습니다.':'선택한 날짜에는 운영 프로그램이 없습니다.')+'</p>'}
+    </details>
+    ${groups.map(group=>`<details class="program-attendance-group" data-program-group="${esc(group.id)}" ${programAttendanceReview!=='all'||openProgramGroups.has(group.id)?'open':''}>
       <summary><strong>${esc(group.name)}</strong><span>실적 ${group.count}명 · ${group.sessions.length}회차</span></summary>
       ${group.sessions.map(session=>programSessionMarkup(session,day)).join('')}
-    </details>`).join('')||'<p>표시할 프로그램이 없습니다.</p>'}
+    </details>`).join('')||(programAttendanceReview==='all'?'<p>표시할 프로그램이 없습니다.</p>':'<p>이 상태에 해당하는 참여 기록이 없습니다.</p>')}
   </section>`;
 }
 
@@ -123,8 +159,10 @@ function programSessionMarkup(session,day){
 }
 
 async function saveProgramAttendance(command){
-  const response=await teamRequest('program-attendance',command);
-  try{await loadTeamMonth(command.date.slice(0,7),true)}catch{
+  const response=await teamRequest('program-attendance',{...command,deferReports:true});
+  try{
+    if(!applyStaffAttendanceState(response,command.memberId,command.date))await loadTeamMonth(command.date.slice(0,7),true);
+  }catch{
     if($('#dialog').open)$('#dialog').close();
     render();
     toast('참여 기록을 저장했습니다. 최신 시트 반영 상태는 새로 확인해 주세요.');
@@ -133,6 +171,7 @@ async function saveProgramAttendance(command){
   if($('#dialog').open)$('#dialog').close();
   render();
   const receipt=response.reportReceipt;
+  if(receipt?.pending)scheduleSharedMaintenance(5000);
   toast(receipt?.failed?'참여 기록 저장 완료 · 실적 시트 반영 실패':
     receipt?.pending||receipt?.mappingMissing?'참여 기록 저장 완료 · 실적 시트 반영 대기':'참여 기록을 저장했습니다.');
 }
@@ -147,14 +186,20 @@ function bindProgramAttendance(){
     else openProgramGroups.delete(group.dataset.programGroup);
   });
   $('#programAttendanceStaff').onchange=event=>{programAttendanceStaff=event.target.value;render()};
-  $('#programAttendanceDate').onchange=event=>{void changeAttendanceDate(event.target.value)};
+  for(const button of panel.querySelectorAll('[data-program-attendance-review]'))button.onclick=()=>{
+    programAttendanceReview=button.dataset.programAttendanceReview;render();
+    document.querySelector('[data-program-attendance-review="'+programAttendanceReview+'"]')?.focus();
+  };
+  if($('#myProgramAttendance'))$('#myProgramAttendance').onclick=()=>{
+    programAttendanceStaff=programAttendanceStaff===team.staffId?'':team.staffId;render();$('#myProgramAttendance')?.focus();
+  };
   $('#refreshProgramAttendance').onclick=()=>{void changeAttendanceDate(selectedDate,true)};
   panel.querySelectorAll('[data-program-attendance]').forEach(button=>button.onclick=async()=>{
     const command=JSON.parse(button.dataset.programAttendance);
     button.disabled=true;
     try{await saveProgramAttendance(command)}catch(error){
       if(error.conflict){
-        await refresh(command.date);
+        await changeAttendanceDate(command.date,true);
         const feedback=$('#programAttendanceFeedback');
         if(feedback)feedback.textContent=error.message;
       }else $('#programAttendanceFeedback').textContent=error.message;

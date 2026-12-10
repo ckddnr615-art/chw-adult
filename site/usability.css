@@ -311,3 +311,17 @@ dialog.feature-help-dialog{width:min(480px,calc(100vw - 28px));max-height:80dvh;
 .schedule-row-actions details[open] button,.program-wide-actions[open] button {display:block;margin:.45rem 0}
 .schedule-row-actions summary,.program-wide-actions summary {cursor:pointer}
 #assignmentOwnerFilters [aria-pressed="true"] {outline:2px solid currentColor}
+
+.admin-section-actions {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-block:.75rem}
+.admin-section-actions [aria-pressed="true"],.report-navigation [aria-current="page"] {background:var(--primary,#315189);color:#fff;border-color:transparent}
+.attendance-unassigned,.dashboard-advanced {margin-block:1rem;padding:.75rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel,#fff)}
+.attendance-unassigned summary,.dashboard-advanced summary {font-weight:700;cursor:pointer}
+.attendance-unassigned ul {display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;padding-inline-start:1.25rem}
+.staff-desk-table tr[hidden] {display:none}
+
+.assignment-inputs {min-width:0;padding:0;margin:0;border:0}
+.assignment-save-bar .formerror {margin:0}
+
+.attendance-workspace-controls {margin-bottom:1rem}
+#attendanceDayLabel {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+#programAttendancePanel[hidden],#personalAttendancePanel[hidden] {display:none}

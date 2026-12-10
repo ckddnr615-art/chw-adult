@@ -111,7 +111,7 @@ async function saveTeamConfig(){
   if(!configPending||!team.active||!team.authenticated||team.error)return;
   configSaving=true;team.saving=true;showTeamStatus();
   try{while(configPending){configPending=false;const snapshot=currentConfig(),changes=configChanges(snapshot);if(changes.length){const result=await teamRequest('config',{changes});configBaseline=snapshot;if(result.calendarEdits)Object.assign(team.calendarEdits||={},result.calendarEdits);if(typeof programReportState!=='undefined'&&changes.some(change=>['programs','schedules','enrollments','scheduleOverrides','closures'].includes(change.type)))programReportState.result=null;if(result.reconcile)scheduleSharedMaintenance()}team.error=''}}
-  catch(error){team.error=error.message;configConflict=error.conflict?.type?error.conflict:null;configRetryable=!!error.retryable;configPending=true}
+  catch(error){team.error=error.message;configConflict=error.conflict?.type?error.conflict:null;configRetryable=!!error.retryable||error.status===undefined;configPending=true}
   finally{team.saving=false;configSaving=false;for(const resolve of configSaveWaiters.splice(0))resolve();showTeamStatus()}
 }
 function scheduleSharedMaintenance(delay=1500){
@@ -171,7 +171,10 @@ async function commitAttendance(memberId,d,value,publicCheckin=false,participati
 function applyStaffAttendanceState(result,memberId,day){
  const state=result.attendanceState,key=day+':'+memberId,revision=result.revision;
  if(!state||state.memberId!==memberId||state.date!==day||!Array.isArray(state.entries)||state.entries.some(e=>e.memberId!==memberId||e.date!==day))return false;
+ if(!Number.isFinite(revision))return false;
  if(revision<Math.max(attendanceRecordRevisions.get(key)||0,monthRevisions.get(day.slice(0,7))||0))return true;
+ attendanceRecordRevisions.set(key,revision);
+ latestAttendanceRevision=Math.max(latestAttendanceRevision,revision);
  if(state.day)management.data.days[key]=state.day;else delete management.data.days[key];
  management.data.entries=management.data.entries.filter(e=>e.memberId!==memberId||e.date!==day).concat(state.entries);
  if(typeof programReportState!=='undefined')programReportState.result=null;
@@ -272,7 +275,38 @@ function patchPhotos(){
   for(const row of document.querySelectorAll('tr[data-catalog-type="members"]')){const member=management.find('members',row.dataset.catalogId);if(member)(row.querySelector('.member-name-cell')||row.cells[0]).insertAdjacentHTML('afterbegin',photoMarkup(member,'small-portrait'))}
   void hydratePhotos();
 }
-render=function(){if(location.hash.split('/')[0]==='#attendance')programAttendanceDate=selectedDate;if(location.hash==='#performance')history.replaceState(null,'','#attendance');previousOperationsRender();showTeamStatus();patchPhotos();holidayNotice();if(location.hash.split('/')[0]==='#attendance'&&$('#main .panel')){$('#main .panel').insertAdjacentHTML('beforeend',automaticLedger(selectedDate));$('#main .panel').insertAdjacentHTML('beforebegin',programAttendancePanel());bindProgramAttendance();if($('#exportLinkedEntries'))$('#exportLinkedEntries').onclick=()=>exportEntries(management.data.entries.filter(e=>e.date===selectedDate),'출석연동_실적_'+selectedDate+'.csv')}};
+let attendanceWorkspaceView='program';
+function bindAttendanceWorkspace(){
+ const personal=$('#main .panel'),dateInput=$('#filterDate');
+ if(!personal||!dateInput)return;
+ personal.id='personalAttendancePanel';
+ personal.insertAdjacentHTML('beforebegin',`<section class="panel attendance-workspace-controls">
+  <div class="admin-section-actions"><label id="attendanceDayLabel">기준일</label><button type="button" class="secondary" id="refreshProgramAttendance">새로 확인</button></div>
+  <div class="admin-section-actions" role="group" aria-label="출결 보기">
+   <button type="button" class="secondary" data-attendance-view="program" aria-controls="programAttendancePanel">프로그램별 출결</button>
+   <button type="button" class="secondary" data-attendance-view="personal" aria-controls="personalAttendancePanel">개인 출결</button>
+  </div>
+ </section>${programAttendancePanel()}`);
+ $('#attendanceDayLabel').append(dateInput);
+ const program=$('#programAttendancePanel'),buttons=document.querySelectorAll('[data-attendance-view]');
+ function applyView(){
+  personal.hidden=attendanceWorkspaceView!=='personal';
+  program.hidden=attendanceWorkspaceView!=='program';
+  for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.attendanceView===attendanceWorkspaceView));
+ }
+ for(const button of buttons)button.onclick=()=>{attendanceWorkspaceView=button.dataset.attendanceView;applyView()};
+ applyView();
+ personal.insertAdjacentHTML('beforeend',automaticLedger(selectedDate));
+ bindProgramAttendance();
+ if($('#exportLinkedEntries'))$('#exportLinkedEntries').onclick=()=>exportEntries(management.data.entries.filter(e=>e.date===selectedDate),'출석연동_실적_'+selectedDate+'.csv');
+}
+render=function(){
+ const page=location.hash.split('/')[0];
+ if(page==='#attendance')programAttendanceDate=selectedDate;
+ if(location.hash==='#performance')history.replaceState(null,'','#attendance');
+ previousOperationsRender();showTeamStatus();patchPhotos();holidayNotice();
+ if(location.hash.split('/')[0]==='#attendance')bindAttendanceWorkspace();
+};
 openEditor=function(type,id=''){if(type==='closures')return openClosureEditor(id);if(type==='members')return openMemberPhotoEditor(id);return previousPhotoEditor(type,id)};
 editDay=function(key){const d=key.slice(0,10),id=key.slice(11),member=management.find('members',id);modal(`<h2>${esc(member.name)} · ${d}</h2><form id="linkedDayForm" class="entityform"><label>출결 상태<select name="status">${attendanceOptionMarkup(id,d)}</select></label><p class="formhint">출석 이외 상태로 바꾸면 그날 연결된 실적을 모두 취소합니다. 결석은 월별 출석부에 O로만 표시합니다.</p><p id="linkedDayError" role="alert"></p><button class="primary" type="submit">출결과 연결 실적 저장</button></form>`);$('#linkedDayForm').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;try{const result=await saveAttendanceOption(id,d,new FormData(e.target).get('status'));$('#dialog').close();toast(staffAttendanceMessage(result))}catch(error){$('#linkedDayError').textContent=error.message;e.submitter.disabled=false}}};
 function staffAttendanceMessage(result){

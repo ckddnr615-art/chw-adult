@@ -367,7 +367,7 @@
       return {memberId,date:d,status:nextStatus,generated,cancelled};
     }
     expectedOn(memberId,d){const member=this.find('members',memberId);return !!member&&this.personalSchedules(memberId,d).length>0}
-    registerMark(records,memberId,d,today){const weekday=new Date(d+'T12:00:00Z').getUTCDay();if(weekday===0||weekday===6||this.holidayName(d))return '휴';const value=records[d+':'+memberId];if(['출석','지각','조퇴'].includes(value))return '/';if(value==='결석')return 'O';if(d<=today&&this.expectedOn(memberId,d))return 'O';return ''}
+    registerMark(records,memberId,d,today,expectedOn=(id,day)=>this.expectedOn(id,day)){const weekday=new Date(d+'T12:00:00Z').getUTCDay();if(weekday===0||weekday===6||this.holidayName(d))return '휴';const value=records[d+':'+memberId];if(['출석','지각','조퇴'].includes(value))return '/';if(value==='결석')return 'O';if(d<=today&&expectedOn(memberId,d))return 'O';return ''}
     exportRow(e){return [e.name,'','','','','',e.date,e.area,e.staff]}
   }
   root.ManagementStore=ManagementStore;if(typeof module!=='undefined'&&module.exports)module.exports=ManagementStore;

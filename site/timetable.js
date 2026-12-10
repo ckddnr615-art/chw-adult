@@ -88,7 +88,19 @@ function programHub(){
   else content=scheduleList();
   return summary+`<div class="program-tabs" role="group" aria-label="프로그램 관리 화면">${tabs.map(([id,label])=>`<button data-program-view="${id}" class="${programView===id?'selected':''}" aria-pressed="${programView===id}">${label}</button>`).join('')}</div>`+content;
 }
-function staffPage(){return heading('직원 관리','프로그램에 지정한 담당 직원별로 실적 탭이 연결됩니다.',`<button class="primary" data-add="staff">＋ 직원 등록</button>`)+`<section class="panel"><div class="tablewrap"><table class="admin-table"><thead><tr><th>직원</th><th>사례관리 인원</th><th>프로그램 역할</th><th>관리</th></tr></thead><tbody>${management.list('staff').map(s=>`<tr><td>${esc(s.name)}</td><td>${management.list('members').filter(m=>management.caseManagerAt(m.id,date)===s.id).length}명</td><td>${management.list('programs').filter(p=>p.facilitatorIds?.includes(s.id)).length}개 프로그램</td><td class="rowactions"><button class="secondary" data-case-staff="${s.id}">담당 시간표</button><button class="secondary" data-edit="staff:${s.id}">수정</button><button class="secondary danger" data-delete="staff:${s.id}">삭제</button></td></tr>`).join('')}</tbody></table></div><p class="notice">프로그램 담당 직원과 운영 요일별 실적 담당 한 명을 지정하면 해당 직원의 탭에 기록됩니다. 사례관리 출석부는 참여자별 사례관리 담당을 기준으로 표시합니다.</p></section>`}
+function staffProgramNames(store,day){
+ const names=new Map(),programs=new Map(store.list('programs').map(program=>[program.id,program]));
+ for(const schedule of store.list('schedules')){
+  const program=programs.get(schedule.programId);
+  if(!program||(schedule.date||schedule.validTo||'9999-12-31')<day)continue;
+  for(const id of schedule.facilitatorIds||program.facilitatorIds||[]){
+   if(!names.has(id))names.set(id,new Map());
+   names.get(id).set(program.id,program.name);
+  }
+ }
+ return names;
+}
+function staffPage(){const programs=staffProgramNames(management,date);return heading('직원 관리','프로그램에 지정한 담당 직원별로 실적 탭이 연결됩니다.',`<button class="primary" data-add="staff">＋ 직원 등록</button>`)+`<section class="panel"><div class="tablewrap"><table class="admin-table"><thead><tr><th>직원</th><th>사례관리 인원</th><th>프로그램 역할</th><th>관리</th></tr></thead><tbody>${management.list('staff').map(s=>`<tr><td>${esc(s.name)}</td><td>${management.list('members').filter(m=>management.caseManagerAt(m.id,date)===s.id).length}명</td><td>${programs.has(s.id)?`<details><summary>${programs.get(s.id).size}개 프로그램</summary><p>${esc([...programs.get(s.id).values()].sort((a,b)=>a.localeCompare(b,'ko')).join(' · '))}</p></details>`:'0개 프로그램'}</td><td class="rowactions"><button class="secondary" data-case-staff="${s.id}">담당 시간표</button><button class="secondary" data-edit="staff:${s.id}">수정</button><button class="secondary danger" data-delete="staff:${s.id}">삭제</button></td></tr>`).join('')}</tbody></table></div><p class="notice">프로그램 담당 직원과 운영 요일별 실적 담당 한 명을 지정하면 해당 직원의 탭에 기록됩니다. 사례관리 출석부는 참여자별 사례관리 담당을 기준으로 표시합니다.</p></section>`}
 
 function openScheduleEditor(id='',context={}){
   const item=id?management.find('schedules',id):{},firstProgram=programSelectionItems(management.list('programs'))[0],program=management.find('programs',item.programId||context.programId)||firstProgram;
@@ -236,30 +248,59 @@ function openProgramRegistration(programId='',selectedScheduleId='',draft=null){
  $('#registrationRepeat').onchange=toggleRepeat;$('#registrationAudience').onchange=toggleAudience;toggleRepeat();toggleAudience();bindTimeFields();
  bindReportWeekdays($('#entityForm'),initial,()=>$('#registrationRepeat').value==='weekly');
  const presetChange=$('#slotPreset').onchange;$('#slotPreset').onchange=()=>{presetChange();if($('#slotPreset').value==='afternoonFull'){for(const [name,value] of [['start','13:00'],['end','15:40']]){const input=$('#entityForm [name="'+name+'"]');input.value=value;input.readOnly=true}}};
- $('#entityForm').onsubmit=e=>{
-  e.preventDefault();const fd=new FormData(e.target),weekly=$('#registrationRepeat').value==='weekly',staffIds=fd.getAll('facilitatorId'),before=JSON.stringify(management.data);
-  $('#formError').textContent='';
-  if(team.active&&!team.weekdayReportTabs){$('#formError').textContent='요일별 담당 배정을 위해 Apps Script 서버를 먼저 업데이트해 주세요.';return}
-  if(fd.get('reportAssignmentMode')==='participant'&&team.active&&!team.participantReportOwners){$('#formError').textContent='참여자별 실적 담당 기능을 위해 Apps Script 서버를 먼저 업데이트해 주세요.';return}
-  if(!staffIds.length){$('#formError').textContent='프로그램 진행 직원을 한 명 이상 선택해 주세요.';return}
-  if(weekly&&fd.get('validTo')&&fd.get('validTo')<fd.get('validFrom')){$('#formError').textContent='종료일은 시작일 이후로 설정해 주세요.';return}
+ const form=$('#entityForm'),feedback=$('#formError'),saveButtons=[...form.querySelectorAll('[type=submit]')];
+ let staged=null,submitting=false;
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(submitting)return;
+  const fd=new FormData(form),weekly=$('#registrationRepeat').value==='weekly',staffIds=fd.getAll('facilitatorId');
+  feedback.textContent='';
+  if(!staged){
+   if(team.active&&!team.weekdayReportTabs){$('#formError').textContent='요일별 담당 배정을 위해 Apps Script 서버를 먼저 업데이트해 주세요.';return}
+   if(fd.get('reportAssignmentMode')==='participant'&&team.active&&!team.participantReportOwners){$('#formError').textContent='참여자별 실적 담당 기능을 위해 Apps Script 서버를 먼저 업데이트해 주세요.';return}
+   if(!staffIds.length){$('#formError').textContent='프로그램 진행 직원을 한 명 이상 선택해 주세요.';return}
+   if(weekly&&fd.get('validTo')&&fd.get('validTo')<fd.get('validFrom')){$('#formError').textContent='종료일은 시작일 이후로 설정해 주세요.';return}
+  }
+  const before=JSON.stringify(management.data);
+  const pressed=event.submitter||saveButtons[0],label=pressed.textContent;
+  submitting=true;
+  for(const button of saveButtons)button.disabled=true;
+  pressed.textContent='저장 중…';
   try{
-   if(restoring){
-    const lastDay=fd.get(weekly?'validTo':'date');
-    if(lastDay&&lastDay<date)throw Error('오늘 이후에 운영할 일정을 입력해 주세요.');
-    management.find('programs',programId).active=true;
+   if(!staged){
+    if(window.GOOGLE_SHARED_CONFIG?.webAppUrl&&!team.active)await requireSharedWriteAccess();
+    if(team.active&&(!team.authenticated||team.error))throw Error(team.error||'관리자 로그인을 다시 확인해 주세요.');
+    if(restoring){
+     const lastDay=fd.get(weekly?'validTo':'date');
+     if(lastDay&&lastDay<date)throw Error('오늘 이후에 운영할 일정을 입력해 주세요.');
+     management.find('programs',programId).active=true;
+    }
+    const result=(editing?(store,pf,sf,today)=>updateProgramWithSchedule(store,programId,selectedSchedule?.id||'',pf,sf,today):saveProgramWithSchedule)(management,{name:fd.get('name'),areaId:fd.get('areaId'),facilitatorIds:staffIds},{date:weekly?'':fd.get('date'),weekdays:weekly?fd.getAll('weekday').map(Number):[],validFrom:weekly?fd.get('validFrom'):'',validTo:weekly?fd.get('validTo'):'',start:fd.get('start'),end:fd.get('end'),location:fd.get('location'),facilitatorIds:staffIds,reportAssignmentMode:fd.get('reportAssignmentMode')||selectedSchedule?.reportAssignmentMode||'weekday',reportStaffByWeekday:collectReportAssignments(fd),audienceMode:fd.get('audienceMode'),communityId:fd.get('audienceMode')==='community'?fd.get('communityId'):''},date);
+    if(restoring){
+     management.save('programs',programId,{selectionHidden:false,deletedAt:''},date);
+     if(!management.programEnabled(programId,date))management.setProgramEnabled(programId,true,date);
+    }
+    if(!persist())throw Error('저장하지 못했습니다. 입력을 유지합니다.');
+    staged={result,assign:pressed.value==='assign'};
    }
-   const result=(editing?(store,pf,sf,today)=>updateProgramWithSchedule(store,programId,selectedSchedule?.id||'',pf,sf,today):saveProgramWithSchedule)(management,{name:fd.get('name'),areaId:fd.get('areaId'),facilitatorIds:staffIds},{date:weekly?'':fd.get('date'),weekdays:weekly?fd.getAll('weekday').map(Number):[],validFrom:weekly?fd.get('validFrom'):'',validTo:weekly?fd.get('validTo'):'',start:fd.get('start'),end:fd.get('end'),location:fd.get('location'),facilitatorIds:staffIds,reportAssignmentMode:fd.get('reportAssignmentMode')||selectedSchedule?.reportAssignmentMode||'weekday',reportStaffByWeekday:collectReportAssignments(fd),audienceMode:fd.get('audienceMode'),communityId:fd.get('audienceMode')==='community'?fd.get('communityId'):''},date);
-   if(restoring){
-    management.save('programs',programId,{selectionHidden:false,deletedAt:''},date);
-    if(!management.programEnabled(programId,date))management.setProgramEnabled(programId,true,date);
+   if(team.active){
+    if(configPending&&configRetryable){team.error='';configRetryable=false}
+    await saveTeamConfig();
+    if(configPending||team.error)throw Error(team.error||'공유 서버 저장을 확인하지 못했습니다.');
    }
-   if(!persist())throw Error('저장하지 못했습니다. 입력을 유지합니다.');
+   const {result,assign}=staged;
    if(restoring)showOperatingCatalog();
    $('#dialog').close();assignmentStaffFilter='';programAreaFilter='';programStaffFilter='';location.hash='programs';
-   if(e.submitter?.value==='assign'||result.schedule.reportAssignmentMode==='participant'||result.schedule.audienceMode==='individual'&&(!editing||!selectedSchedule||selectedSchedule.audienceMode!=='individual'))openAssignments(result.schedule.id,result.schedule.date||result.schedule.validFrom||date);
+   if(assign||result.schedule.reportAssignmentMode==='participant'||result.schedule.audienceMode==='individual'&&(!editing||!selectedSchedule||selectedSchedule.audienceMode!=='individual'))openAssignments(result.schedule.id,result.schedule.date||result.schedule.validFrom||date);
    render();toast('프로그램과 일정을 저장했습니다.'+(!editing&&result.schedule.audienceMode==='individual'?' 참여자를 선택해 주세요.':''));
-  }catch(error){management.data=JSON.parse(before);$('#formError').textContent=error.message}
+  }catch(error){
+   if(!staged)management.data=JSON.parse(before);
+   feedback.textContent=error.message;
+  }finally{
+   submitting=false;
+   for(const button of saveButtons)button.disabled=Boolean(staged&&configPending&&!configRetryable);
+   pressed.textContent=staged&&configPending?'저장 다시 확인':label;
+  }
  };
 }
 
